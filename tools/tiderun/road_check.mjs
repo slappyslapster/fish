@@ -115,13 +115,13 @@ function primD(p, x, y, z) { const c = Math.cos(p.yaw), s = Math.sin(p.yaw), lx0
   if (p.k === 3) { const qx = Math.abs(lx) - p.b0, qy = Math.abs(ly) - p.b1, qz = Math.abs(lz) - p.b2; return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - .15; }
   return 99; }
 function rushMain() { const SMAX = 6600, T = {}, Fails = {}, caves = [], capR = { prm: 0, seg: 0, sys: 0 }, row = t => T[t] = T[t] || { w: Infinity, rad: Infinity, n: 0, clr: Infinity, ter: Infinity, jel: Infinity, tell: Infinity, bend: 0, ban: 0, axis: 0, done: 0 };
-  const fail = (k, v) => { (Fails[k] = Fails[k] || []).push(v); }; let opMax = 0, starts = [], tab = 0;
+  const fail = (k, v) => { (Fails[k] = Fails[k] || []).push(v); }; let opMax = 0, starts = [], tab = 0, axMin = Infinity;
   for (let seed = 1; seed <= NSEED; seed++) { R.reset(seed, { rush: 1 }); let i = 0; for (; R.segI(i).s0 < SMAX; i++) R.setsOf(R.segI(i)); const SG = R.segs.slice(0, i);
     // envelope along the canyon: half width ≥ Rt + 5 (floor ≥ 2·Rt + 10), centreline bend radius ≥ Rt + 8, at the local speed
     for (let s = 0; s < SMAX; s += 10) { const S = R.segS(s); if (S.kind !== 1) continue; const cp = R.cParam(s), rt = R.rtV(R.vEnv(s)), r0 = row(R.tierOf(s)); if (cp.cw < .99) continue; r0.w = Math.min(r0.w, cp.W - (rt + 5));
       const a = R.cfr(s - 20), b = R.cfr(s), c = R.cfr(s + 20); r0.rad = Math.min(r0.rad, circR([a.x, 0, a.z], [b.x, 0, b.z], [c.x, 0, c.z]) / (rt + 8)); }
     // Openings: ≤ 40 s from the end of one to the start of the next (at the local speed)
-    let acc = 0; for (const S of SG) { if (S.beat === 'opening') { opMax = Math.max(opMax, acc); acc = 0; } else acc += S.L / R.vEnv((S.s0 + S.s1) / 2); }
+    let acc = 0, gear = 0; for (const S of SG) { if (S.beat === 'opening') { opMax = Math.max(opMax, acc); acc = 0; gear++; } else acc += S.L / Math.min(15 + gear, 15 + .004 * (S.s0 + S.s1) / 2, 27); }  // a Manta in W1's gears: +1 m/s per Opening, never above its envelope
     // caves (ramps ≤ 20°): every rule of the Tide Road check
     for (const S of SG) if (S.cave) { const r = caveCheck(S); caves.push(r); for (const k in r.f) fail('cave.' + k, r.f[k][0]); }
     // obstacle sets: clear line flown at the local speed with no hover; tells; bends; banned combinations; one axis per set
@@ -135,20 +135,21 @@ function rushMain() { const SMAX = 6600, T = {}, Fails = {}, caves = [], capR = 
       // tell: the canyon centre 2.5 s back sees the set over the terrain; bend: ≤ 18° of heading change in the 1.5 s before it
       let t = 2.5; for (; t <= 4; t += .25) { const A = R.cfr(st.s - t * v), B = R.cfr(st.s); let vis = true; for (let q = 1; q < 12 && vis; q++) { const x = A.x + (B.x - A.x) * q / 12, z = A.z + (B.z - A.z) * q / 12; if (R.col(x, z).h > R.PT * 0 + (-36 + 8 + 2) - 2) vis = false; } if (!vis) break; } r0.tell = Math.min(r0.tell, t - .25 < 2.5 ? 0 : t - .25); if (t - .25 < 2.5) fail('tell', st.i);
       { const h0 = Math.atan2(R.cfr(st.s).tx, R.cfr(st.s).tz); for (const q of [.5, 1, 1.5]) { const f = R.cfr(st.s - q * v); let d = Math.atan2(f.tx, f.tz) - h0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > .315) { r0.bend++; fail('bend', st.i); break; } } }
+      if (pv && pv.axis !== st.axis) { const t = (st.s - pv.s) / R.vEnv(pv.s); axMin = Math.min(axMin, t); if (t < 1.2) fail('axisGap', t); }
       if (pv && ((st.axis === 'h' && Math.abs(st.y - pv.y) > 1e-6) || (st.axis === 'v' && Math.abs(st.u - pv.u) > 1e-6))) { r0.axis++; fail('twoAxis', st.i); }
       if (st.type === 'sandfall' && R.segI(st.seg).beat === 'squeeze') { r0.ban++; fail('sandfallSqueeze', st.i); }
       if (st.type === 'lowbar' && hz.some(q => q.type === 'urchin' && st.s >= q.s - 5 && st.s <= q.s + q.len + 10)) { r0.ban++; fail('lowbarUrchin', st.i); } });
     // capacity along the run, and the renderer table against the terrain mirror
     for (let s = 0; s <= SMAX; s += 300) { const p = R.ahead(0, 0, s); ctx.clear(); R.build(p.x, p.z); capR.prm = Math.max(capR.prm, ctx.PRM.length); capR.sys = Math.max(capR.sys, ctx.CSYS.length); capR.seg = Math.max(capR.seg, ctx.CSYS.reduce((a, C) => a + C.segs.length, 0));
       const g = {}; R.gmap(g); const cx = (Math.floor(p.x / 600) + .5) * 600, cz = (Math.floor(p.z / 600) + .5) * 600; for (let k = 0; k < 10; k++) { const q = R.seg(cx + (k - 5) * 70, cz + (k % 3 - 1) * 200), w = R.W(q.s, (k - 5) * 12); if (Math.abs(w[0] - cx) > 750 || Math.abs(w[1] - cz) > 750) continue; tab = Math.max(tab, Math.abs(tableColG(g.road, w[0], w[1], -36, 47.5, ctx.ISL.slice(0, 4)) - R.col(w[0], w[1]).h)); } } }
-  if (capR.prm > 256) fail('prims', capR.prm); if (capR.seg > 96) fail('caveSegs', capR.seg); if (capR.sys > 8) fail('systems', capR.sys); if (opMax > 40) fail('openingGap', opMax); if (tab > .01) fail('table', tab);
+  if (capR.prm > 256) fail('prims', capR.prm); if (capR.seg > 96) fail('caveSegs', capR.seg); if (capR.sys > 8) fail('systems', capR.sys); if (opMax > 32) fail('openingGap', opMax); if (tab > .01) fail('table', tab);
   const fx = (v, d = 1) => v === Infinity ? '   -' : v.toFixed(d).padStart(5);
   console.log(`Riptide (rush) check: ${NSEED} seeds, tiers 0-10 (first ${SMAX} m), Sailfin at the local speed v(s) = min(29, 17 + 0.004·s), no hover\n`);
   console.log('tier  v m/s  Rt   W−(Rt+5)  bend R/(Rt+8)  sets  line clr [≥1.5]  wall clr  jelly gap margin [≥1.5]  tell s [≥2.5]  after bend  banned  two-axis  lines flown');
   for (let t = 0; t <= 10; t++) { const r0 = T[t]; if (!r0) continue; const v = R.vEnv(t * 600 + 300); console.log(`${String(t).padStart(3)}  ${v.toFixed(1).padStart(5)} ${R.rtV(v).toFixed(1).padStart(5)}  ${fx(r0.w)}     ${fx(r0.rad, 2)}       ${String(r0.n).padStart(4)}   ${fx(r0.clr, 2)}          ${fx(r0.ter, 1)}     ${fx(r0.jel, 2)}                  ${fx(r0.tell, 2)}         ${String(r0.bend).padStart(3)}     ${String(r0.ban).padStart(3)}     ${String(r0.axis).padStart(3)}     ${r0.done}/${r0.n}`); }
   const cm = k => Math.min(...caves.map(c => c[k])), cM = k => Math.max(...caves.map(c => c[k]));
   console.log(`\ncaves: ${caves.length}, segments ≤ ${cM('n')}, slope ≤ ${fx(cM('slope'), 1)}° [≤20], tunnel r − min ${fx(Math.min(...caves.map(c => c.rmin - c.tun)), 1)}, bend ≥ ${fx(cm('bj'), 1)} m, roof ≥ ${fx(cm('roof'), 1)} m [≥4], flight clr ≥ ${fx(cm('fl'), 2)} m [≥1.5]`);
-  console.log(`first set at s ${Math.min(...starts).toFixed(0)}–${Math.max(...starts).toFixed(0)} m [≥ 6 s = ${(6 * R.vEnv(0)).toFixed(0)} m], longest stretch between Openings ${opMax.toFixed(1)} s [≤40]; capacity: prims ${capR.prm} [≤256], cave segments ${capR.seg} [≤96], systems ${capR.sys} [≤8]; table vs mirror |Δh| ${tab.toExponential(1)} m`);
+  console.log(`first set at s ${Math.min(...starts).toFixed(0)}–${Math.max(...starts).toFixed(0)} m [≥ 6 s = ${(6 * R.vEnv(0)).toFixed(0)} m], longest stretch between Openings ${opMax.toFixed(1)} s for a Manta in gears [≤32], sets of different dodge axes ≥ ${axMin.toFixed(2)} s apart [≥1.2]; capacity: prims ${capR.prm} [≤256], cave segments ${capR.seg} [≤96], systems ${capR.sys} [≤8]; table vs mirror |Δh| ${tab.toExponential(1)} m`);
   const ok = !Object.keys(Fails).length; if (!ok) console.log('fails: ' + Object.entries(Fails).map(([k, v]) => `${k} ×${v.length} (${typeof v[0] === 'number' ? v[0].toFixed(2) : v[0]})`).join(', '));
   console.log(`\n${ok ? 'PASS' : 'FAIL'}`); process.exit(ok ? 0 : 1); }
 if (RUSHM) rushMain();

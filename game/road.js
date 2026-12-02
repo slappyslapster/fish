@@ -209,8 +209,8 @@ var ROAD = (() => {
   const vEnv = s => Math.min(29, 17 + ((typeof RUSH !== 'undefined' && RUSH && RUSH.k) || .004) * Math.max(0, s)), rtV = v => (6 + 14 * clp((v - 13) / 14, 0, 1)) * (v > 25 ? 1.2 : 1), tierOf = s => Math.max(0, Math.floor(s / 600));
   function mkRush(i) { needS((i ? SG[i - 1].s1 : 0) + 1500); const P = i ? SG[i - 1] : null, R = rng(2, i), s0 = P ? P.s1 : 0;
     let beat = 'run', cyc = 0; if (P) { cyc = P.cyc; if (P.beat === 'run') beat = 'squeeze'; else if (P.beat === 'squeeze') beat = 'opening'; else if (P.beat === 'opening' && P.cyc % 3 === 2) beat = 'cave'; else cyc++; }
-    const v0 = vEnv(s0), short = cyc % 3 === 0 && cyc > 0, cave = beat === 'cave';  // after a cave beat, Run + Squeeze stay short (≤ 40 s between Openings)
-    const T = beat === 'run' ? (short ? 8 + R() * 2 : 12 + R() * 6) : beat === 'squeeze' ? (short ? 6 : 6 + R() * 4) : 8 + R() * 2, L = cave ? 100 : T * v0, tier = tierOf(s0), rt = rtV(vEnv(s0 + L));
+    const v0 = vEnv(s0), short = cyc % 3 === 0 && cyc > 0, cave = beat === 'cave', gear = cyc + (beat === 'opening' || cave ? 1 : 0), vs = Math.min(13 + gear, 13 + ((typeof RUSH !== 'undefined' && RUSH && RUSH.k) || .004) * s0, 25);  // beats last T seconds for the slowest swimmer (Shellback, base 13, +1 m/s gear per Opening)  // after a cave beat, Run + Squeeze stay short (≤ 40 s between Openings)
+    const T = beat === 'run' ? (short ? 6 + R() : 12 + R() * 6) : beat === 'squeeze' ? (short ? 5 : 6 + R() * 4) : 8 + R() * 2, L = cave ? 100 : T * vs, tier = tierOf(s0), rt = rtV(vEnv(s0 + L));
     const Wf0 = Math.max(2 * rt + 12, 60 - 5 * tier), Wf = beat === "squeeze" ? Math.max(2 * rt + 12, Wf0 * .7) : beat === 'opening' ? 90 : Wf0, bio = cave ? 'cave' : 'canyon';
     const S = { i, s0, s1: s0 + L, t0: i ? s0 : -2000, L, pace: v0, beat, cyc, biome: bio, zone: tier + 1, tier, nExp: 0, Rt: rt, kind: cave ? 2 : 1, rush: 1, P2: BIO[bio][0], P3: BIO[bio][1], S3: [0, 0, 0, 0], PT: 0, pc: null, sp: null, W: Wf / 2, A: cave ? 0 : Math.min(.9, .3 + .06 * tier) };
     if (!cave) S.S3 = [0, S.W, S.A, beat === 'opening' ? 6 : 22];
@@ -226,18 +226,20 @@ var ROAD = (() => {
   function lastWP() { return RS.length ? RS[RS.length - 1] : { s: -1e9, u: 0, y: Y0(), type: 'start' }; }
   function ensureSets(j) { for (; SETN <= j; SETN++) mkSets(segI(SETN)); }
   function mkSets(S) { const out = S.sets = []; if (S.beat !== 'run' && S.beat !== 'squeeze') return out; const r = rng(8, S.i), sq = S.beat === "squeeze", pS = S.i ? segI(S.i - 1) : null, sMin = Math.max(6 * vEnv(0), pS && pS.cave ? pS.cave.sOut + 100 : 0);  // none in the first 6 s, nor before the line has settled after a cave
-    for (let guard = 0; guard < 200; guard++) { const pv = lastWP(); let s = Math.max(S.s0 + 15, sMin, pv.s + (sq ? Math.max(1.2, 2.2 - .12 * tierOf(pv.s)) : Math.max(1.2, 3 - .18 * tierOf(pv.s))) * vEnv(pv.s));
+    let force = 0; for (let guard = 0; guard < 200; guard++) { const pv = lastWP(); let s = Math.max(S.s0 + 15, sMin, force, pv.s + (sq ? Math.max(1.2, 2.2 - .12 * tierOf(pv.s)) : Math.max(1.2, 3 - .18 * tierOf(pv.s))) * vEnv(pv.s));
       let ok = false; for (let k = 0; k < 10 && s < S.s1 - 15; k++, s += 8) { const v = vEnv(s); if (losOK(s - 2.5 * v, s) && bendOK(s, v)) { ok = true; break; } } if (!ok || s >= S.s1 - 15) break;
       const v = vEnv(s), rt = rtV(v), tier = tierOf(s), cp = cParam(s), Wl = cp.W * .85, D = s - Math.max(pv.s, s - 60), dU = Math.min(D * D / (12 * rt), Wl), dY = D / 4, first = !RS.length, gw = first ? 20 : Math.max(9, 18 - tier), um = Math.max(0, Wl - gw / 2 - 3);
       const lat = () => clp(pv.u + (2 * r() - 1) * dU, -um, um), yv = y => clp(y, pv.y - dY, pv.y + dY);
       let pool = sq ? ['gate', 'pillar', 'gate'] : ['gate', 'pillar', 'jelly', 'lowbar']; if (!sq && tier >= 1) pool.push('highbar'); if (!sq && Wl >= 26) pool.push('arch'); if (!sq && tier >= 2) pool.push('urchin'); if (!sq && tier >= 4) pool.push('sandfall');
       if (pv.type === 'urchin' && s - pv.s < 50) pool = pool.filter(t => t !== 'lowbar'); if (pv.type === 'lowbar' && s - pv.s < 50) pool = pool.filter(t => t !== 'urchin');  // never a low bar over an urchin floor
+      if (!first && s - pv.s < 2 * vEnv(pv.s)) { const same = pool.filter(t => (t === 'lowbar' || t === 'highbar' || t === 'urchin' ? 'v' : 'h') === pv.axis); if (same.length) pool = same; }  // different dodge axes ≥ 2 s apart
       let type = first ? 'pillar' : pool[r() * pool.length | 0], u = pv.u, y = pv.y, sd = r() < .5 ? 1 : -1;
       if (type === 'arch') { const ua = sd * (Wl - 9 - 1.6 - 1); u = ua - sd * (9 + 1.6 + gw / 2 + 1); if (Math.abs(u) > um || Math.abs(u - pv.u) > dU) type = 'gate'; }
       if (type === 'sandfall') { u = -sd * Math.min(um, Wl * .5); if (Math.abs(u - pv.u) > dU) type = 'gate'; }
       if (type === 'gate' || type === 'jelly') u = lat(); else if (type === 'pillar') u = first ? 0 : lat();
       else if (type === 'lowbar') { y = yv(FL - 2 + 15); if (y - 6 < FL + 3) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'highbar') { y = yv(FL - 2 + 7); if (y + 7 > -14) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'urchin') y = yv(Math.max(pv.y, FL + 10));
-      const set = { s, type, u, y, gw, sd, tier, v, i: RS.length, seg: S.i, axis: type === 'lowbar' || type === 'highbar' || type === 'urchin' ? 'v' : 'h' }; RS.push(set); out.push(set); }
+      const axis = type === 'lowbar' || type === 'highbar' || type === 'urchin' ? 'v' : 'h'; if (!first && axis !== pv.axis && s - pv.s < 2 * vEnv(pv.s)) { force = pv.s + 2 * vEnv(pv.s) + .5; continue; }
+      const set = { s, type, u, y, gw, sd, tier, v, i: RS.length, seg: S.i, axis }; RS.push(set); out.push(set); force = 0; }
     return out; }
   const setsOf = S => { ensureSets(S.i); return S.sets; };
   // the racing line: through every set's gap, smoothstep in between (one axis per set), down the cave galleries
@@ -259,7 +261,7 @@ var ROAD = (() => {
   function rushSpots(S) { const out = [], r = rng(4, S.i), dirAt = s => { const f = cfr(s); return [f.tx, f.tz]; };
     const along = (sA, sB, n, ex) => { const pts = []; for (let k = 0; k < n; k++) { const p = rushCen(sA + (sB - sA) * k / Math.max(1, n - 1)); pts.push([p.x, p.y - 1, p.z]); } out.push(Object.assign({ k: 'fish', pts }, ex || {})); };
     const sets = setsOf(S), pcs = rushPieces(S);
-    sets.forEach((st, j) => { along(st.s - 16, st.s + 4, 9, { cyan: 1, set: st.i }); const nx = sets[j + 1]; if (nx && nx.s - st.s > 45) along(st.s + 12, (st.s + nx.s) / 2, 6);
+    sets.forEach((st, j) => { along(st.s - 16, st.s + 4, 9, { cyan: 1, set: st.i });
       const s = st.s, d = dirAt(s), W0 = cParam(s).W, c = cpt(s, 0), H = (type, x, y, z, ex) => out.push(Object.assign({ k: 'haz', rush: 1, type, x, y, z, dx: d[0], dz: d[1], tier: st.tier, s, set: st.i }, ex));
       if (st.type === 'jelly') { const g = cpt(s, st.u); H('jelly', c[0], st.y, c[1], { r: W0, gap: { x: g[0], y: st.y, z: g[1], r: st.gw / 2 + 1.5 } }); }
       else if (st.type === 'urchin') H('urchin', c[0], FL - 2, c[1], { r: W0 * .8, len: 30 });
@@ -267,7 +269,7 @@ var ROAD = (() => {
       else if (st.type === 'lowbar' || st.type === 'highbar') { const ye = st.type === 'lowbar' ? st.y - 6 : st.y + 7, pts = []; for (let u = -W0; u <= W0; u += 3) { const p = cpt(s - 1.6, u); pts.push([p[0], ye, p[1]]); } H('edge', c[0], ye, c[1], { pts, side: st.type === 'lowbar' ? 'top' : 'bottom' }); }
       else if (st.type === 'arch') for (const p of pcs) if (p.set === st.i && p.k === 4) out.push({ k: 'ring', x: p.x, y: p.eye, z: p.z, nx: d[0], nz: d[1], rad: 3.6, m: 2, s }); });
     if (S.beat === 'opening') for (let k = 0; k < 5; k++) { const sA = S.s0 + 20 + k * (S.L - 50) / 5, u0 = (r() - .5) * 50, o = 4 + r() * 6, pts = []; for (let q = 0; q < 14; q++) { const s = sA + q * 2.8, p = cpt(s, u0 + 6 * Math.sin(q * .45)); pts.push([p[0], clp(fl(p[0], p[1]) + o, -40, -12), p[1]]); } out.push({ k: 'fish', pts }); }
-    if (S.kind === 2) { const C = S.cave; for (let s = C.sIn - 70; s < C.sOut + 60; s += 40) along(s, s + 28, 10); }
+    // (no free fish along runs or caves: rebuilding the shoal means taking the line)
     for (const it of out) { const p = it.pts ? it.pts[0] : [it.x, it.y, it.z]; it.ax = p[0]; it.az = p[2]; }
     return out; }
   // the line through set i that a swimmer can fly at its local speed with no hover: from the previous set (or 60 m before) to the next (or 30 m after)
