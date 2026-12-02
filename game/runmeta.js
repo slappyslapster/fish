@@ -61,7 +61,7 @@ var RUNMETA = (() => {
   const BK = ['score', 'm', 'zone', 'tail', 'graze', 'gold', 't', 'kind', 'streak'];
   // shrine perks: c = cost per level (530 ◎ in all; a typical player buys a perk or skin every 1–2 runs, see tools/tiderun/meta_check.mjs)
   const PERKS = [
-    { id: 'light', n: 'Deep Glow', s: '+5 s light', ic: 'bulb', c: [30, 60, 100], d: l => `Start every run with ${5 * (l + 1)} s more light` },
+    { id: 'light', n: 'Deep Glow', s: '+10 s light', ic: 'bulb', c: [30, 60, 100], d: l => `Start every run with ${10 * (l + 1)} s more light` },
     { id: 'ring', n: 'Rest Rings', s: '+10% rest-ring light', ic: 'ring', c: [40, 80], d: l => `Rings on calm stretches give ${10 * (l + 1)}% more light` },
     { id: 'wind', n: 'Last Ember', s: 'second wind at 3 fish', ic: 'flame', c: [60], d: () => 'Second wind saves you with a tail of 3 or more (not 5)' },
     { id: 'reroll', n: 'Second Look', s: '+1 gift reroll', ic: 'swap', c: [70], d: () => 'One more reroll on every Tide Gift' },
@@ -148,7 +148,7 @@ var RUNMETA = (() => {
   return {
     reset() { const r = R(), M = MODr(), gone = r.obj.filter(o => o.d).map(o => o.id); if (S.open) { clearInterval(S.iv); const e = typeof document === 'object' && document.getElementById('rmg'); if (e) e.remove(); removeEventListener('keydown', kh, true); }
       Object.assign(M, MOD0); if (S.on) for (const k of BK) r.avg[k] = r.avg[k] ? +(r.avg[k] * .6 + (S.r[k] || 0) * .4).toFixed(1) : S.r[k] || 0; if (S.on) for (const o of r.obj) { o.a = (o.a || 0) + 1; o.st = o.p > (o.lp == null ? -1 : o.lp) ? 0 : (o.st || 0) + 1; o.lp = o.p; } r.n++; S = fresh(); S.on = 1; S.first = r.n === 1; fillObj(gone); S.p0 = r.obj.map(o => o.p); S.f0 = S.p0.slice();
-      const P = r.perks; if (typeof RUN === 'object' && RUN) RUN.light += 5 * P.light; M.windTail = P.wind ? 3 : 5; M.restLight = 1 + .1 * P.ring;
+      const P = r.perks; if (typeof RUN === 'object' && RUN) RUN.light += 10 * P.light; M.windTail = P.wind ? 3 : 5; M.restLight = 1 + .1 * P.ring;
       if (P.gift) { const L = pool().filter(g => g.r === 0 && !g.hz); if (L.length) { const g = L[Math.random() * L.length | 0]; take(g, 1); try { pop('TIDE BLESSING: ' + g.n.toUpperCase(), RAR[0].c, 1); } catch (e) {} } }
       if (typeof metaSave === 'function') metaSave(); },
     onEvent(kind, v) { if (!S.on) return; S.ev++; const x = S.r;
