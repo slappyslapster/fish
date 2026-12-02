@@ -21,9 +21,9 @@ var ROAD = (() => {
   const fbm = (x, y, z, o) => { let a = .5, s = 0; for (let i = 0; i < o; i++) { s += a * n3(x, y, z); const X = (-.8 * y - .6 * z) * 2.03 + 1.3, Y = (.8 * x + .36 * y - .48 * z) * 2.03 + 7.1, Z = (.6 * x - .48 * y + .64 * z) * 2.03 + 4.7; x = X; y = Y; z = Z; a *= .5; } return s; };
   // swimmer envelope (sized against the Sailfin: base 17, +0.25 m/s per fish, turns 20% wider above 25 m/s)
   const nExp = z => Math.min(40, 4 + 8 * z), rtExp = n => { const v = 17 + .25 * Math.min(Math.max(n, 0), 40); return (6 + 14 * clp((v - 13) / 14, 0, 1)) * (v > 25 ? 1.2 : 1); }, tunR = rt => Math.max(7, .55 * rt + 3);
-  let SEED = 1, FL = -36, SD = 47.5, CPS = [], ND = [], SG = [], CX = 0, CZ = 0, GJ = 1, GT = 0, GP = null, GQ = null, GD = 0;
+  let RM = 0, RS = [], SETN = 0, SEED = 1, FL = -36, SD = 47.5, CPS = [], ND = [], SG = [], CX = 0, CZ = 0, GJ = 1, GT = 0, GP = null, GQ = null, GD = 0;
   const rng = (a, b) => { let h = hu((SEED ^ Math.imul(a + 0x51ed, 0x9E3779B1) ^ Math.imul(b + 0x2545, 0x85EBCA77)) >>> 0); return () => (h = hu((h + 0x6D2B79F5) >>> 0)) / 4294967296; };
-  const syncD = () => { if (typeof D === 'undefined' || !D) return; const f = D.floor != null ? D.floor : -36, s = D.seed != null ? D.seed : 47.5; if (f !== FL || s !== SD) { FL = f; SD = s; for (const S of SG) { S.pc = null; S.sp = null; S.sp0 = null; } } };
+  const syncD = () => { if (typeof D === 'undefined' || !D) return; const f = D.floor != null ? D.floor : -36, s = D.seed != null ? D.seed : 47.5; if (f !== FL || s !== SD) { FL = f; SD = s; for (const S of SG) { S.pc = null; S.sp = null; S.sp0 = null; S.sets = null; } RS = []; SETN = 0; } };
 
   // ---------------------------------------------------------------- the route: a Catmull-Rom spline through control points every 300 m, resampled to a 60 m polyline
   function ctrl(k) { while (CPS.length <= k) { const i = CPS.length; if (i < 3) { CPS.push({ x: 0, z: (i - 1) * 300, th: 0 }); continue; } const p = CPS[i - 1], r = rng(1, i), th = clp(p.th * .55 + (r() - .5) * .9, -.55, .55); CPS.push({ x: p.x + 300 * Math.sin(th), z: p.z + 300 * Math.cos(th), th }); } return CPS[k]; }
@@ -52,7 +52,7 @@ var ROAD = (() => {
     const A = ND[bi], B = ND[bi + 1]; return { d: bd, s: A.s + (B.s - A.s) * bt, u: bu, dir: bT, i: bi }; }
 
   // ---------------------------------------------------------------- the beat table: rest -> build -> peakA -> rest2 -> peakB (cave), one zone per cycle, lengths from time × pace
-  function mkSeg(i) { needS((i ? SG[i - 1].s1 : 0) + 1500); const c = i / 5 | 0, b = i % 5, zone = c + 1, nE = nExp(zone), rt = rtExp(nE), R = rng(2, i), pace = .4 * (15 + .125 * nE), L = TB[Math.min(zone - 1, 2)][b] * pace, s0 = i ? SG[i - 1].s1 : 0;
+  function mkSeg(i) { if (RM) return mkRush(i); needS((i ? SG[i - 1].s1 : 0) + 1500); const c = i / 5 | 0, b = i % 5, zone = c + 1, nE = nExp(zone), rt = rtExp(nE), R = rng(2, i), pace = .4 * (15 + .125 * nE), L = TB[Math.min(zone - 1, 2)][b] * pace, s0 = i ? SG[i - 1].s1 : 0;
     let biome = 'open'; if (b === 0) biome = i && R() < .4 ? 'kelp' : 'open'; else if (b === 1) { const o = ['spires', 'arches', 'isles'].filter(v => !(i >= 5 && SG[i - 5].biome === v)); biome = o[R() * o.length | 0]; } else if (b === 2) biome = i === 2 || R() < .62 ? 'canyon' : 'islands'; else if (b === 4) biome = 'cave';
     const S = { i, s0, s1: s0 + L, t0: i ? s0 : -2000, L, pace, beat: BEATS[b], biome, zone, nExp: nE, Rt: rt, kind: biome === 'canyon' ? 1 : biome === 'cave' ? 2 : 0, P2: BIO[biome][0], P3: BIO[biome][1], S3: [0, 0, 0, 0], PT: 0, pc: null, sp: null };
     if (S.kind === 1) { S.W = rt + 7; S.A = .3; S.S3 = [0, S.W, S.A, 22]; }
@@ -89,17 +89,17 @@ var ROAD = (() => {
   // ---------------------------------------------------------------- caves: laid out by a 3D turtle in road coordinates, sized from the swimmer's envelope
   // One gallery that follows the road: a ramp down from a notch in the plateau's near cliff (≤ 26°, funnel 16 m → tunnel), a weave of arcs (radius ≥ max(Rt,24)+7),
   // a turnaround chamber (gold ring), a side loop through a second chamber (×4 ring), and a ramp up to a notch in the far cliff. Zone 1: ramp, one chamber under a skylight, ramp.
-  function caveLay(S) { const rt = S.Rt, z1 = S.zone === 1, rT = tunR(rt) + 1, Rf = Math.max(16, rT + 3), rtc = Math.max(rt, 24), rho = rtc + 10, dv = RV * (1 - Math.cos(TA));
+  function caveLay(S) { const rt = S.Rt, z1 = S.zone === 1 || !!S.rush, ta = S.rush ? 19.5 * Math.PI / 180 : TA, rT = tunR(rt) + 1, Rf = Math.max(16, rT + 3), rtc = Math.max(rt, 24), rho = rtc + 10, dv = RV * (1 - Math.cos(ta));
     // chambers: the renderer's ellipsoid distance is (|q.xz, q.y·R/V| − R)·V/R, so sideways clearance shrinks by V/R; all chambers take a full-lock turn at Rt 24
     const yc = Math.min(ROOF - 19, ROOF - rT - dv), V = Math.min(19, yc + 57.7), Rc = rtc + 12;  // every chamber, zone 1's too, takes a full-lock turn at Rt 24 (a long tail or a Dash)
-    const lay = flip => { const R = rng(5, S.i), caps = [], main = [], loop = [], cham = []; let P = [0, 0, -12.5], ph = 0, pt = -TA, rc = Rf, out = main, sl = 0, ls = [0, 0]; main.push(P.slice());
+    const lay = flip => { const R = rng(5, S.i), caps = [], main = [], loop = [], cham = []; let P = [0, 0, -12.5], ph = 0, pt = -ta, rc = Rf, out = main, sl = 0, ls = [0, 0]; main.push(P.slice());
     const mv = (L, r1, k) => { if (k === 't' && L > 25) { const n = Math.ceil(L / 25), r0 = rc; for (let j = 1; j <= n; j++) mv(L / n, r0 + (r1 - r0) * j / n, 'T'); for (let j = 1; j <= n; j++) caps[caps.length - j].k = 't'; return; }  // long tunnels in <= 25 m pieces, so they bend with the road
       const Q = [P[0] + Math.cos(pt) * Math.cos(ph) * L, P[1] + Math.cos(pt) * Math.sin(ph) * L, P[2] + Math.sin(pt) * L]; caps.push({ a: [...P, rc], b: [...Q, r1], k }); P = Q; rc = r1; out.push(P.slice()); };
     const harc = (ang, rr = rho) => { const n = Math.max(1, Math.ceil(Math.abs(ang) / .42)), da = ang / n, L = 2 * rr * Math.sin(Math.abs(da) / 2); for (let k = 0; k < n; k++) { ph += da / 2; mv(L, rT, 't'); ph += da / 2; } };
     const varc = (dp) => { const n = Math.max(1, Math.ceil(Math.abs(dp) / .2)), da = dp / n, L = 2 * RV * Math.sin(Math.abs(da) / 2); for (let k = 0; k < n; k++) { pt += da / 2; mv(L, rT, 't'); pt += da / 2; } };
     const chamber = (Rr, Vv, hl, lst, m) => { const cs = P[0] + hl + Rr - 4; caps.push({ a: [cs - hl, P[1], P[2], -Rr], b: [cs + hl, P[1], P[2], -Vv], k: 'c' }); lst.push({ s: cs, u: P[1], y: P[2], R: Rr, V: Vv, hl, m }); mv(2 * (hl + Rr - 4), rT, 't'); };
     // the way in: one straight 'm' (mouth) capsule from the notch down to where a tunnel's roof clears the plateau by 4 m, more ramp, then level out
-    mv((-12.5 - (ROOF - rT)) / Math.sin(TA), rT, 'm'); const rest = (P[2] - (yc + dv)) / Math.sin(TA); if (rest > .5) mv(rest, rT, 't'); varc(TA);
+    mv((-12.5 - (ROOF - rT)) / Math.sin(ta), rT, 'm'); const rest = (P[2] - (yc + dv)) / Math.sin(ta); if (rest > (S.rush ? 4 : .5)) mv(rest, rT, "t"); varc(ta);
     if (z1) { mv(6, rT, 't'); chamber(Rc, V, 2, cham, 2); mv(6, rT, 't'); }
     else { mv(10, rT, 't'); const sg = (R() < .5 ? 1 : -1) * flip, th = .45 + R() * .2; if (S.zone > 2) { harc(sg * th); harc(-2 * sg * th); harc(sg * th); mv(8, rT, 't'); } chamber(Rc, V, 8, cham, 2); mv(10, rT, 't');
       // side loop: leaves 3 m into the next straight (inside it, so it's a branch and not a kink), swings 2*rho out through a second chamber, and rejoins 3 m before its end
@@ -107,14 +107,14 @@ var ROAD = (() => {
       out = loop; P = [P0[0] + 3, P0[1], P0[2]]; ph = 0; pt = 0; rc = rT; loop.push(P.slice()); harc(sl * Math.PI / 2, rho + 4); harc(-sl * Math.PI / 2, rho + 4); chamber(Rs, V, 8, cham, 4); harc(-sl * Math.PI / 2, rho + 4); harc(sl * Math.PI / 2, rho + 4);
       out = main; P = Pend; ph = 0; pt = 0; rc = rT; mv(10, rT, 't'); }
     // the way out: level -> ramp up -> 'm' capsule up to the far notch
-    varc(TA); const up = ((ROOF - rT) - P[2]) / Math.sin(TA); if (up > .5) mv(up, rT, 't'); mv((-12.5 - P[2]) / Math.sin(TA), Rf, 'm');
+    varc(ta); const up = ((ROOF - rT) - P[2]) / Math.sin(ta); if (up > (S.rush ? 4 : .5)) mv(up, rT, "t"); mv((-12.5 - P[2]) / Math.sin(ta), Rf, 'm');
     return { caps, main, loop, cham, sl, ls, Lc: P[0] }; };
     // the side loop goes to the outside of the road's bend there (on the inside the road frame squeezes its arcs)
     let Ly = lay(1); const Lc = Ly.Lc, so = S.s0 + Math.max(45, (S.L - Lc) / 2); if (so + Lc + 45 > S.s1) { S.s1 = so + Lc + 45; S.L = S.s1 - S.s0; }
     if (Ly.sl) { const t1 = fr(so + Ly.ls[0]), t2 = fr(so + Ly.ls[1]), want = t1.tx * t2.tz - t1.tz * t2.tx < 0 ? -1 : 1; if (want !== Ly.sl) Ly = lay(-1); }
     const { caps, main, loop, cham } = Ly;
     let um = 0; for (const c of caps) for (const e of [c.a, c.b]) um = Math.max(um, Math.abs(e[1]) + Math.abs(e[3]));
-    const sky = z1 ? so + cham[0].s : 0; S.PT = PT; S.S3 = [sky, so + 6, so + Lc - 6, um + 33];
+    const sky = z1 ? so + cham[0].s : 0; S.PT = PT; S.S3 = [sky, so + (S.rush ? 12 : 6), so + Lc - (S.rush ? 12 : 6), um + 33];
     // to the world
     const toW = p => { const w = W(so + p[0], p[1]); return [w[0], p[2], w[1]]; }, segs = caps.map(c => { const a = toW(c.a), b = toW(c.b); return [a[0], a[1], a[2], c.a[3], b[0], b[1], b[2], c.b[3]]; });
     const chW = cham.map(c => { const w = toW([c.s, c.u, c.y]), f = fr(so + c.s); return { x: w[0], y: w[1], z: w[2], nx: f.tx, nz: f.tz, R: c.R, V: c.V, hl: c.hl, m: c.m, s: so + c.s }; });
@@ -123,13 +123,13 @@ var ROAD = (() => {
     const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]; for (const q of segs) for (const o of [0, 4]) { const rh = q[3] < 0 ? -q[3] : q[o + 3], rv = q[3] < 0 ? -q[7] : q[o + 3]; ylo = Math.min(ylo, q[o + 1] - rv); yhi = Math.max(yhi, q[o + 1] + rv); b[0] = Math.min(b[0], q[o] - rh); b[1] = Math.min(b[1], q[o + 1] - rv); b[2] = Math.min(b[2], q[o + 2] - rh); b[3] = Math.max(b[3], q[o] + rh); b[4] = Math.max(b[4], Math.min(-6, q[o + 1] + rv)); b[5] = Math.max(b[5], q[o + 2] + rh); }
     const cy = (ylo + Math.min(yhi, -8)) / 2; let Rb = 0; for (const q of segs) for (const o of [0, 4]) Rb = Math.max(Rb, Math.hypot(q[o] - cx, q[o + 1] - cy, q[o + 2] - cz) + Math.max(Math.abs(q[3]), Math.abs(q[7])));
     const m0 = mainW[0], m1 = mainW[mainW.length - 1];
-    S.cave = { x: cx, y: cy, z: cz, R: Rb + 6, segs, b, ents: [[m0[0], m0[2]], [m1[0], m1[2]]], n: CNAME[(S.i / 5 | 0) % CNAME.length], told: 0, ex: m0[0], ez: m0[2], top: PMIN, road: 1, zone: S.zone, Rt: rt, rT, Rf,
+    S.cave = { x: cx, y: cy, z: cz, R: Rb + 6, segs, b, ents: [[m0[0], m0[2]], [m1[0], m1[2]]], n: CNAME[(S.i / 5 | 0) % CNAME.length], told: 0, ex: m0[0], ez: m0[2], top: PMIN, road: 1, rush: S.rush ? 1 : 0, zone: S.zone, Rt: rt, rT, Rf,
       cham: chW.filter(c => c.m === 2).map(c => ({ x: c.x, y: c.y, z: c.z, nx: c.nx, nz: c.nz, R: c.R })), uturn: chW, fishS: [], route: mainW, loop: loopW, kinds: caps.map(c => c.k), sIn: so, sOut: so + Lc, sky: sky ? toW([cham[0].s, cham[0].u, -13]) : null }; }
 
   // ---------------------------------------------------------------- set pieces per beat (deterministic per segment; anchored to the cell they stand in)
   const fl = (x, z) => colR(x, z).h;
   function poisson(r, sA, sB, uA, uB, dmin, tries, ok) { const P = []; for (let t = 0; t < tries; t++) { const s = sA + r() * (sB - sA), u = (r() < .5 ? -1 : 1) * (uA + r() * (uB - uA)); if (P.every(p => Math.hypot(p[0] - s, p[1] - u) >= dmin) && (!ok || ok(s, u))) P.push([s, u]); } return P; }
-  function pieces(S) { if (S.pc) return S.pc; const r = rng(3, S.i), rt = S.Rt, out = []; const dir = s => { const f = fr(s); return Math.atan2(f.tx, f.tz); };
+  function pieces(S) { if (S.pc) return S.pc; if (S.rush) return S.pc = rushPieces(S); const r = rng(3, S.i), rt = S.Rt, out = []; const dir = s => { const f = fr(s); return Math.atan2(f.tx, f.tz); };
     const spire = (s, u, top0, rr, lean) => { const w = W(s, u), h = fl(w[0], w[1]); out.push({ k: 5, x: w[0], y: 0, z: w[1], b0: Math.min(-4, h + top0), b1: rr, b2: lean, yaw: 0, s, u, rad: rr + Math.abs(lean) }); };
     const arch = (s, u, Ra, tb) => { const w = W(s, u), h = fl(w[0], w[1]), y = h + Ra * .45; out.push({ k: 4, x: w[0], y, z: w[1], b0: Ra, b1: tb, b2: 0, yaw: dir(s), s, u, rad: Ra + tb, eye: (h + y + Ra - tb) / 2, h }); };
     if (S.biome === 'spires') for (const [s, u] of poisson(r, S.s0 + 70, S.s1 - 15, 9, 60, 2 * rt + 2 * 2.8 + 4 + 7, 260)) spire(s, u, 14 + r() * 16, 1.6 + r() * 1.2, (r() - .5) * 4);
@@ -146,7 +146,7 @@ var ROAD = (() => {
       else { const c = Math.cos(p.yaw), s = Math.sin(p.yaw), lx = dx * c - dz * s, lz = dx * s + dz * c, ly = y - p.y; e = (Math.hypot(lx / p.b0, ly * (ly < 0 ? .55 : 1) / p.b1, lz / p.b2) - 1) * Math.min(p.b0, p.b1, p.b2) - 1.6; }
       d = Math.min(d, e); } return d; }
   // a beat's fish, rings and markers (no hazards); every ring carries its road position s
-  function baseOf(S) { if (S.sp0) return S.sp0; const r = rng(4, S.i), out = [], rt = S.Rt, b = BEATS.indexOf(S.beat), sa = Math.max(S.s0, 40), dirAt = s => { const f = fr(s); return [f.tx, f.tz]; };
+  function baseOf(S) { if (S.sp0) return S.sp0; if (S.rush) return S.sp0 = rushSpots(S); const r = rng(4, S.i), out = [], rt = S.Rt, b = BEATS.indexOf(S.beat), sa = Math.max(S.s0, 40), dirAt = s => { const f = fr(s); return [f.tx, f.tz]; };
     const fish = (sA, sB, n, uf, yf, ex) => { const pts = []; for (let k = 0; k < n; k++) { const t = n > 1 ? k / (n - 1) : 0, s = sA + (sB - sA) * t, w = W(s, uf(t, s)), y = clp(yf(w[0], w[1], t, s), -58, -9); if (S.kind !== 2 && hardNear(S, w[0], y, w[1]) < 3.5) continue; pts.push([w[0], y, w[1]]); } if (pts.length > 2) out.push(Object.assign({ k: 'fish', pts }, ex || {})); };
     const ring = (s, u, y, m, rad) => { const w = W(s, u), d = dirAt(s); out.push({ k: 'ring', x: w[0], y, z: w[1], nx: d[0], nz: d[1], rad, m, s }); };
     const fy = (o, lo = -40, hi = -12) => (x, zz) => clp(fl(x, zz) + o, lo, hi);
@@ -183,7 +183,7 @@ var ROAD = (() => {
     return S.sp0 = out; }
   // hazard sites: none on rest beats; density rises with the zone; zone 1 only gets the helpful current (one per build and peak-A beat).
   // Every site keeps ≥ 25 m (horizontally) from every ring of its own and the neighbouring beats and stays out of the cave chambers.
-  function spotsOf(S) { if (S.sp) return S.sp; const base = baseOf(S), r = rng(7, S.i), z = S.zone, b = BEATS.indexOf(S.beat), hz = [], dirAt = s => { const f = fr(s); return [f.tx, f.tz]; };
+  function spotsOf(S) { if (S.sp) return S.sp; if (S.rush) return S.sp = baseOf(S); const base = baseOf(S), r = rng(7, S.i), z = S.zone, b = BEATS.indexOf(S.beat), hz = [], dirAt = s => { const f = fr(s); return [f.tx, f.tz]; };
     const nb = [S.i > 0 ? segI(S.i - 1) : null, S, segI(S.i + 1)].filter(Boolean), rings = nb.flatMap(P => baseOf(P).filter(o => o.k === 'ring')), chs = nb.flatMap(P => P.cave ? P.cave.uturn : []);
     const ok = it => rings.every(q => Math.hypot(q.x - it.x, q.z - it.z) >= 25) && chs.every(c => Math.hypot(c.x - it.x, c.z - it.z) >= c.R + 6);
     const H = (type, s, u, y, ex) => { const w = W(s, u), d = dirAt(s); return Object.assign({ k: 'haz', type, x: w[0], y: y != null ? y : clp(fl(w[0], w[1]) + 10, -40, -12), z: w[1], dx: d[0], dz: d[1], zone: z, beat: S.beat, biome: S.biome, s }, ex); };
@@ -203,6 +203,75 @@ var ROAD = (() => {
   // segments whose road passes within `pad` metres (in z) of a z-range; the road climbs in z, so this bounds it
   function segsZ(za, zb) { needZ(zb + 50); const a = ND[bsr('z', za)].s, b = ND[Math.min(ND.length - 1, bsr('z', zb) + 1)].s, S0 = segS(a), S1 = segS(b), o = []; for (let i = S0.i; i <= S1.i; i++) o.push(segI(i)); return o; }
 
+  // ---------------------------------------------------------------- Riptide (ROAD.reset(seed, { rush: 1 })): one endless canyon, Run → Squeeze → Opening, and a cave
+  // beat after every third Opening. Everything is sized for the speed the swimmer has there: v(s) = min(29, 17 + k·s) (the Sailfin, the fastest; ×1.2 turn above
+  // 25 m/s), k = RUSH.k (0.004). Tier = floor(s / 600): the floor narrows from 60 m to 2·Rt(v) + 10, the meander tightens, the sets come faster (≥ 1.2 s apart).
+  const vEnv = s => Math.min(29, 17 + ((typeof RUSH !== 'undefined' && RUSH && RUSH.k) || .004) * Math.max(0, s)), rtV = v => (6 + 14 * clp((v - 13) / 14, 0, 1)) * (v > 25 ? 1.2 : 1), tierOf = s => Math.max(0, Math.floor(s / 600));
+  function mkRush(i) { needS((i ? SG[i - 1].s1 : 0) + 1500); const P = i ? SG[i - 1] : null, R = rng(2, i), s0 = P ? P.s1 : 0;
+    let beat = 'run', cyc = 0; if (P) { cyc = P.cyc; if (P.beat === 'run') beat = 'squeeze'; else if (P.beat === 'squeeze') beat = 'opening'; else if (P.beat === 'opening' && P.cyc % 3 === 2) beat = 'cave'; else cyc++; }
+    const v0 = vEnv(s0), short = cyc % 3 === 0 && cyc > 0, cave = beat === 'cave';  // after a cave beat, Run + Squeeze stay short (≤ 40 s between Openings)
+    const T = beat === 'run' ? (short ? 8 + R() * 2 : 12 + R() * 6) : beat === 'squeeze' ? (short ? 6 : 6 + R() * 4) : 8 + R() * 2, L = cave ? 100 : T * v0, tier = tierOf(s0), rt = rtV(vEnv(s0 + L));
+    const Wf0 = Math.max(2 * rt + 12, 60 - 5 * tier), Wf = beat === "squeeze" ? Math.max(2 * rt + 12, Wf0 * .7) : beat === 'opening' ? 90 : Wf0, bio = cave ? 'cave' : 'canyon';
+    const S = { i, s0, s1: s0 + L, t0: i ? s0 : -2000, L, pace: v0, beat, cyc, biome: bio, zone: tier + 1, tier, nExp: 0, Rt: rt, kind: cave ? 2 : 1, rush: 1, P2: BIO[bio][0], P3: BIO[bio][1], S3: [0, 0, 0, 0], PT: 0, pc: null, sp: null, W: Wf / 2, A: cave ? 0 : Math.min(.9, .3 + .06 * tier) };
+    if (!cave) S.S3 = [0, S.W, S.A, beat === 'opening' ? 6 : 22];
+    SG.push(S); if (cave) caveLay(S); return S; }
+  // the canyon as the renderer blends it (half width W, meander A over 60 m at beat ends), and a frame along its centre
+  function cParam(s) { const S0 = segS(s); let cw = 0, W = 0, A = 0; for (let i = Math.max(0, S0.i - 1); i <= S0.i + 1; i++) { const S = segI(i); if (S.kind !== 1) continue; const w = sst(S.t0 - 30, S.t0 + 30, s) * (1 - sst(S.s1 - 30, S.s1 + 30, s)); if (w <= 0) continue; cw += w; W += w * S.S3[1]; A += w * S.S3[2]; } return cw > 0 ? { W: W / cw, A: A / cw, cw } : { W: 30, A: 0, cw: 0 }; }
+  const mvAt = s => cParam(s).A * (22 * Math.sin(s * .011) + 9 * Math.sin(s * .029 + 1.3));
+  function cfr(s) { const c = W(s, mvAt(s)), a = W(s - 1, mvAt(s - 1)), b = W(s + 1, mvAt(s + 1)), l = Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l; return { x: c[0], z: c[1], tx, tz, nx: tz, nz: -tx }; }
+  const cpt = (s, u) => { const f = cfr(s); return [f.x + u * f.nx, f.z + u * f.nz]; }, Y0 = () => FL + 8;
+  // a set is placed only where it is seen ≥ 2.5 s ahead (line of sight down the canyon over the terrain) and not within 1.5 s after a bend (≤ 18° of heading change)
+  function losOK(sa, sb) { const A = cpt(sa, 0), B = cpt(sb, 0), y = Y0() + 2; for (let k = 1; k < 12; k++) { const t = k / 12, x = A[0] + (B[0] - A[0]) * t, z = A[1] + (B[1] - A[1]) * t; if (colR(x, z).h > y - 2) return false; } return true; }
+  const hdg = s => { const f = cfr(s); return Math.atan2(f.tx, f.tz); }, bendOK = (s, v) => { const h0 = hdg(s); for (const k of [.5, 1, 1.5]) { let d = hdg(s - k * v) - h0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > .314) return false; } return true; };
+  function lastWP() { return RS.length ? RS[RS.length - 1] : { s: -1e9, u: 0, y: Y0(), type: 'start' }; }
+  function ensureSets(j) { for (; SETN <= j; SETN++) mkSets(segI(SETN)); }
+  function mkSets(S) { const out = S.sets = []; if (S.beat !== 'run' && S.beat !== 'squeeze') return out; const r = rng(8, S.i), sq = S.beat === "squeeze", pS = S.i ? segI(S.i - 1) : null, sMin = Math.max(6 * vEnv(0), pS && pS.cave ? pS.cave.sOut + 100 : 0);  // none in the first 6 s, nor before the line has settled after a cave
+    for (let guard = 0; guard < 200; guard++) { const pv = lastWP(); let s = Math.max(S.s0 + 15, sMin, pv.s + (sq ? Math.max(1.2, 2.2 - .12 * tierOf(pv.s)) : Math.max(1.2, 3 - .18 * tierOf(pv.s))) * vEnv(pv.s));
+      let ok = false; for (let k = 0; k < 10 && s < S.s1 - 15; k++, s += 8) { const v = vEnv(s); if (losOK(s - 2.5 * v, s) && bendOK(s, v)) { ok = true; break; } } if (!ok || s >= S.s1 - 15) break;
+      const v = vEnv(s), rt = rtV(v), tier = tierOf(s), cp = cParam(s), Wl = cp.W * .85, D = s - Math.max(pv.s, s - 60), dU = Math.min(D * D / (12 * rt), Wl), dY = D / 4, first = !RS.length, gw = first ? 20 : Math.max(9, 18 - tier), um = Math.max(0, Wl - gw / 2 - 3);
+      const lat = () => clp(pv.u + (2 * r() - 1) * dU, -um, um), yv = y => clp(y, pv.y - dY, pv.y + dY);
+      let pool = sq ? ['gate', 'pillar', 'gate'] : ['gate', 'pillar', 'jelly', 'lowbar']; if (!sq && tier >= 1) pool.push('highbar'); if (!sq && Wl >= 26) pool.push('arch'); if (!sq && tier >= 2) pool.push('urchin'); if (!sq && tier >= 4) pool.push('sandfall');
+      if (pv.type === 'urchin' && s - pv.s < 50) pool = pool.filter(t => t !== 'lowbar'); if (pv.type === 'lowbar' && s - pv.s < 50) pool = pool.filter(t => t !== 'urchin');  // never a low bar over an urchin floor
+      let type = first ? 'pillar' : pool[r() * pool.length | 0], u = pv.u, y = pv.y, sd = r() < .5 ? 1 : -1;
+      if (type === 'arch') { const ua = sd * (Wl - 9 - 1.6 - 1); u = ua - sd * (9 + 1.6 + gw / 2 + 1); if (Math.abs(u) > um || Math.abs(u - pv.u) > dU) type = 'gate'; }
+      if (type === 'sandfall') { u = -sd * Math.min(um, Wl * .5); if (Math.abs(u - pv.u) > dU) type = 'gate'; }
+      if (type === 'gate' || type === 'jelly') u = lat(); else if (type === 'pillar') u = first ? 0 : lat();
+      else if (type === 'lowbar') { y = yv(FL - 2 + 15); if (y - 6 < FL + 3) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'highbar') { y = yv(FL - 2 + 7); if (y + 7 > -14) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'urchin') y = yv(Math.max(pv.y, FL + 10));
+      const set = { s, type, u, y, gw, sd, tier, v, i: RS.length, seg: S.i, axis: type === 'lowbar' || type === 'highbar' || type === 'urchin' ? 'v' : 'h' }; RS.push(set); out.push(set); }
+    return out; }
+  const setsOf = S => { ensureSets(S.i); return S.sets; };
+  // the racing line: through every set's gap, smoothstep in between (one axis per set), down the cave galleries
+  function lineAt(s) { const S0 = segS(s); ensureSets(S0.i + 3); let a = null, b = null; for (const st of RS) { if (st.s <= s) a = st; else { b = st; break; } } a = a || { s: -1e9, u: 0, y: Y0() }; if (!b) return { u: a.u, y: a.y };
+    const t = a.s < -1e8 ? 1 : sst(a.s, b.s, s); return { u: a.u + (b.u - a.u) * t, y: a.y + (b.y - a.y) * t }; }
+  function rushCen(s) { const S = segS(s); if (S.kind === 2) { const C = S.cave, R = C.route; if (s >= R[0][3] && s <= R[R.length - 1][3]) { let i = 0; while (i < R.length - 2 && R[i + 1][3] < s) i++; const t = clp((s - R[i][3]) / Math.max(R[i + 1][3] - R[i][3], 1e-6), 0, 1); return { x: R[i][0] + (R[i + 1][0] - R[i][0]) * t, y: R[i][1] + (R[i + 1][1] - R[i][1]) * t, z: R[i][2] + (R[i + 1][2] - R[i][2]) * t }; }
+      if (s > C.sIn - 90 && s < C.sIn) { const L = lineAt(s), t = sst(C.sIn - 90, C.sIn - 30, s), w = cpt(s, L.u * (1 - t)); return { x: w[0], y: L.y + (-16 - L.y) * t, z: w[1] }; }
+      if (s > C.sOut && s < C.sOut + 90) { const L = lineAt(s), t = sst(C.sOut + 30, C.sOut + 90, s), w = cpt(s, L.u * t); return { x: w[0], y: -16 + (L.y + 16) * t, z: w[1] }; } }
+    const L = lineAt(s), w = cpt(s, L.u); return { x: w[0], y: L.y, z: w[1] }; }
+  // static obstacle prims of a beat's sets (gate panels and bars are boxes across the canyon, pillars are spires, arches stand to one side)
+  function rushPieces(S) { const out = [], f2 = s => { const f = cfr(s); return Math.atan2(f.tx, f.tz); };
+    for (const st of setsOf(S)) { const s = st.s, W0 = cParam(s).W + 14, yaw = f2(s), box = (ua, ub, ya, yb, th) => { const p = cpt(s, (ua + ub) / 2); out.push({ k: 3, x: p[0], y: (ya + yb) / 2, z: p[1], b0: (ub - ua) / 2, b1: (yb - ya) / 2, b2: th, yaw, s, u: (ua + ub) / 2, rad: (ub - ua) / 2, set: st.i }); };
+      if (st.type === 'gate') { if (st.u - st.gw / 2 > -W0 + 1) box(-W0, st.u - st.gw / 2, -44, -8, 1.2); if (st.u + st.gw / 2 < W0 - 1) box(st.u + st.gw / 2, W0, -44, -8, 1.2); }
+      else if (st.type === 'pillar') for (const sg of [-1, 1]) { const up = st.u + sg * (st.gw / 2 + 2.5); if (Math.abs(up) > cParam(s).W + 4) continue; const p = cpt(s, up); out.push({ k: 5, x: p[0], y: 0, z: p[1], b0: -8, b1: 2.5, b2: 0, yaw: 0, s, u: up, rad: 2.5, set: st.i }); }
+      else if (st.type === 'lowbar') box(-W0, W0, FL - 8, st.y - 6, 1.5); else if (st.type === 'highbar') box(-W0, W0, st.y + 7, -6, 1.5);
+      else if (st.type === 'arch') { const ua = st.sd * (cParam(s).W * .85 - 9 - 1.6 - 1), p = cpt(s, ua), y = FL - 2 + 9 * .45; out.push({ k: 4, x: p[0], y, z: p[1], b0: 9, b1: 1.6, b2: 0, yaw, s, u: ua, rad: 10.6, eye: (FL - 2 + y + 9 - 1.6) / 2, set: st.i }); } }
+    return out; }
+  // fish (a cyan string through every safe gap, more on the line and dense in the Openings), arch-eye rings, hazard sites and bar edge strips
+  function rushSpots(S) { const out = [], r = rng(4, S.i), dirAt = s => { const f = cfr(s); return [f.tx, f.tz]; };
+    const along = (sA, sB, n, ex) => { const pts = []; for (let k = 0; k < n; k++) { const p = rushCen(sA + (sB - sA) * k / Math.max(1, n - 1)); pts.push([p.x, p.y - 1, p.z]); } out.push(Object.assign({ k: 'fish', pts }, ex || {})); };
+    const sets = setsOf(S), pcs = rushPieces(S);
+    sets.forEach((st, j) => { along(st.s - 16, st.s + 4, 9, { cyan: 1, set: st.i }); const nx = sets[j + 1]; if (nx && nx.s - st.s > 45) along(st.s + 12, (st.s + nx.s) / 2, 6);
+      const s = st.s, d = dirAt(s), W0 = cParam(s).W, c = cpt(s, 0), H = (type, x, y, z, ex) => out.push(Object.assign({ k: 'haz', rush: 1, type, x, y, z, dx: d[0], dz: d[1], tier: st.tier, s, set: st.i }, ex));
+      if (st.type === 'jelly') { const g = cpt(s, st.u); H('jelly', c[0], st.y, c[1], { r: W0, gap: { x: g[0], y: st.y, z: g[1], r: st.gw / 2 + 1.5 } }); }
+      else if (st.type === 'urchin') H('urchin', c[0], FL - 2, c[1], { r: W0 * .8, len: 30 });
+      else if (st.type === 'sandfall') { const p = cpt(s, st.sd * (W0 + 11)); H('sandfall', p[0], FL + 20, p[1], { side: st.sd, w: W0 * .9, len: 40 }); }
+      else if (st.type === 'lowbar' || st.type === 'highbar') { const ye = st.type === 'lowbar' ? st.y - 6 : st.y + 7, pts = []; for (let u = -W0; u <= W0; u += 3) { const p = cpt(s - 1.6, u); pts.push([p[0], ye, p[1]]); } H('edge', c[0], ye, c[1], { pts, side: st.type === 'lowbar' ? 'top' : 'bottom' }); }
+      else if (st.type === 'arch') for (const p of pcs) if (p.set === st.i && p.k === 4) out.push({ k: 'ring', x: p.x, y: p.eye, z: p.z, nx: d[0], nz: d[1], rad: 3.6, m: 2, s }); });
+    if (S.beat === 'opening') for (let k = 0; k < 5; k++) { const sA = S.s0 + 20 + k * (S.L - 50) / 5, u0 = (r() - .5) * 50, o = 4 + r() * 6, pts = []; for (let q = 0; q < 14; q++) { const s = sA + q * 2.8, p = cpt(s, u0 + 6 * Math.sin(q * .45)); pts.push([p[0], clp(fl(p[0], p[1]) + o, -40, -12), p[1]]); } out.push({ k: 'fish', pts }); }
+    if (S.kind === 2) { const C = S.cave; for (let s = C.sIn - 70; s < C.sOut + 60; s += 40) along(s, s + 28, 10); }
+    for (const it of out) { const p = it.pts ? it.pts[0] : [it.x, it.y, it.z]; it.ax = p[0]; it.az = p[2]; }
+    return out; }
+  // the line through set i that a swimmer can fly at its local speed with no hover: from the previous set (or 60 m before) to the next (or 30 m after)
+  function clearLine(i) { while (RS.length <= i + 1) ensureSets(SETN + 1); const st = RS[i], sa = i ? RS[i - 1].s : st.s - 60, sb = RS[i + 1] ? RS[i + 1].s : st.s + 30, out = []; for (let s = sa; s <= sb; s += 2) { const p = rushCen(s); out.push([p.x, p.y, p.z]); } return out; }
   // ---------------------------------------------------------------- the renderer's table: polyline nodes within 1350 m of the cell centre and the beats they touch
   function table(cx, cz) { needZ(cz + 1500); const T = new Float32Array(4 + NN * 4 + NS * 16), R2 = 1350; let a = -1, b = -1;
     for (let i = bsr('z', cz - R2); i < ND.length && ND[i].z <= cz + R2; i++) if (Math.hypot(ND[i].x - cx, ND[i].z - cz) <= R2) { if (a < 0) a = i; b = i; }
@@ -242,7 +311,7 @@ var ROAD = (() => {
   // 0.22 × (tips stay ≥ 0.63 × the radius from the gallery's axis) and none at all on ramps (capsules steeper than 0.2). spikeCap(C, q) gives the cap for
   // the nearest segment q of system C (0 = no spikes); ls.js spikeDist applies it so collisions match the renderer. The renderer gets the zone 1-2
   // systems as a bit mask in the road table header (bit k = CSYS[k]).
-  const gentle = C => !!(C && C.road && C.zone <= 2), isRamp = q => q[3] >= 0 && Math.abs(q[5] - q[1]) > .2 * Math.hypot(q[4] - q[0], q[6] - q[2]);
+  const gentle = C => !!(C && C.road && (C.zone <= 2 || C.rush)), isRamp = q => q[3] >= 0 && Math.abs(q[5] - q[1]) > .2 * Math.hypot(q[4] - q[0], q[6] - q[2]);
   const spikeCap = (C, q) => gentle(C) ? (isRamp(q) ? 0 : .22) : SPK;
   const sysMask = () => { let m = 0; if (typeof CSYS !== 'undefined') for (let k = 0; k < Math.min(8, CSYS.length); k++) if (gentle(CSYS[k])) m |= 1 << k; return m; };
   // spike tips within r of (x,y,z), for faint glints: [{x, y, z, up}] (up 1 = a stalactite's tip, 0 = a stalagmite's). Cheap for r ≤ ~20 m (a few hundred cells).
@@ -254,20 +323,20 @@ var ROAD = (() => {
       const av = 1.7 * br - 9, k = spikeCap(nC, nq); if (dc > 2 || av < 3 || k === 0) continue; const hs = h3(ix, iz, 77), L = Math.min(br * (.3 + .55 * hs), av * .62, k * br), top = by + br * .85, bot = by - br * .85, sh = colR(ccx, ccz).h;
       if (hs > .4 && top + 1.6 < sh) out.push({ x: ccx, y: top - L, z: ccz, up: 1 }); if (hs < .65 && bot - 1.6 < sh) out.push({ x: ccx, y: bot + Math.min(L * .55, av * .38), z: ccz, up: 0 }); }
     return out; }
-  function cen(s) { const S = segS(s); // the racing line: through the cave galleries, down the canyon's centre, else over the road at swim height
+  function cen(s) { if (RM) return rushCen(s); const S = segS(s); // the racing line: through the cave galleries, down the canyon's centre, else over the road at swim height
     if (S.kind === 2) { const C = S.cave, R = C.route; if (s >= R[0][3] && s <= R[R.length - 1][3]) { let i = 0; while (i < R.length - 2 && R[i + 1][3] < s) i++; const t = clp((s - R[i][3]) / Math.max(R[i + 1][3] - R[i][3], 1e-6), 0, 1); return { x: R[i][0] + (R[i + 1][0] - R[i][0]) * t, y: R[i][1] + (R[i + 1][1] - R[i][1]) * t, z: R[i][2] + (R[i + 1][2] - R[i][2]) * t }; }
       if (s > C.sIn - 90 && s < C.sIn) { const w = W(s, 0); return { x: w[0], y: -16, z: w[1] }; } }
     if (S.kind === 1 && s > S.s0 + 20 && s < S.s1 - 20) { const w = W(s, mvC(S, s)); return { x: w[0], y: FL + 6, z: w[1] }; }
     const w = W(s, 0); return { x: w[0], y: clp(fl(w[0], w[1]) + 9, -40, -12), z: w[1] }; }
 
   return {
-    reset(seed) { SEED = (seed >>> 0) || 1; CPS = []; SG = []; ND = []; for (let k = -10; k <= 0; k++) ND.push({ x: 0, z: k * SPC, s: k * SPC }); GJ = 1; GT = 0; GP = [0, 0]; GQ = null; GD = 0; CX = CZ = 0; FL = -36; SD = 47.5; syncD(); },
+    reset(seed, opts) { RM = opts && opts.rush ? 1 : 0; RS = []; SETN = 0; SEED = (seed >>> 0) || 1; CPS = []; SG = []; ND = []; for (let k = -10; k <= 0; k++) ND.push({ x: 0, z: k * SPC, s: k * SPC }); GJ = 1; GT = 0; GP = [0, 0]; GQ = null; GD = 0; CX = CZ = 0; FL = -36; SD = 47.5; syncD(); },
     build, post,
-    seg(x, z) { const q = near(x, z), S = segS(q.s); return { beat: S.beat, biome: S.biome, zone: S.zone, nExp: S.nExp, s: q.s, d: q.d, dir: q.dir, i: S.i, u: q.u, Rt: S.Rt }; },
+    seg(x, z) { const q = near(x, z), S = segS(q.s); if (RM) return { beat: S.beat, biome: S.biome, tier: tierOf(q.s), zone: tierOf(q.s) + 1, s: q.s, d: q.d, dir: q.dir, i: S.i, u: q.u, Rt: rtV(vEnv(q.s)), v: vEnv(q.s) }; return { beat: S.beat, biome: S.biome, zone: S.zone, nExp: S.nExp, s: q.s, d: q.d, dir: q.dir, i: S.i, u: q.u, Rt: S.Rt }; },
     spots(ci, cj) { syncD(); const x0 = ci * CW, z0 = cj * CW, o = []; for (const S of segsZ(z0 - 700, z0 + CW + 700)) for (const it of spotsOf(S)) if (it.ax >= x0 && it.ax < x0 + CW && it.az >= z0 && it.az < z0 + CW) o.push(it); return o; },
     ahead(x, z, dist) { return cen(near(x, z).s + dist); },
     gmap(g) { g.road = table(CX, CZ); },
-    spikeCap, spikeTips, rtExp, nExp, tunR, plateauMin, topMin, height: (x, z) => colR(x, z).h, col: colR, near, segI, segS, pieces, spotsOf, baseOf, table, W, cen,
+    clearLine, get rush() { return !!RM; }, rushSets: () => RS, ensureSets: i => ensureSets(i), vEnv, rtV, tierOf, cParam, mvAt, cfr, lineAt, setsOf, spikeCap, spikeTips, rtExp, nExp, tunR, plateauMin, topMin, height: (x, z) => colR(x, z).h, col: colR, near, segI, segS, pieces, spotsOf, baseOf, table, W, cen,
     spk: SPK, PMIN, ROOF, PT, get nodes() { return ND; }, get segs() { return SG; },
   };
 })();
