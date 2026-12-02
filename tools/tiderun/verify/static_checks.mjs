@@ -20,7 +20,7 @@ const pass = m => { nPass++; console.log('PASS   ' + m); }, fail = m => { if (PR
 const sh = (cmd, args, o = {}) => execFileSync(cmd, args, Object.assign({ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }, o));
 const baseSrc = f => { try { return sh('git', ['-C', ROOT, 'show', BASE + ':' + f]); } catch (e) { return null; } };
 const GAME = ['game/ls.js', 'game/meta.js', 'game/ui.js'], MODS = { ROAD: 'game/road.js', HAZ: 'game/hazards.js', RUNMETA: 'game/runmeta.js' };
-const ls = read('game/ls.js'), meta = read('game/meta.js'), ui = read('game/ui.js');
+const ls = process.env.TR_LS ? fs.readFileSync(process.env.TR_LS, 'utf8') : read('game/ls.js'), meta = read('game/meta.js'), ui = read('game/ui.js');
 
 console.log('== 1. syntax');
 for (const f of [...GAME, ...Object.values(MODS)]) { if (!exists(f)) { (GAME.includes(f) ? hardFail : fail)(`${f} missing`); continue; }
@@ -113,5 +113,28 @@ console.log('\n== 9. handcrafted dives and Free Swim: functions changed since ' 
   for (const n of rest) { const b = fnSrc(ls, n); if (!/D\.run|RUN\.|ROAD|HAZ|RUNMETA|MOD\./.test(b)) manual(`  ${n}() changed but mentions none of D.run/RUN/MOD/ROAD/HAZ/RUNMETA`); }
   if ((stmtSrc(base, 'const CAVE_HT =') || '') === (stmtSrc(ls, 'const CAVE_HT =') || '')) pass('CAVE_HT unchanged'); else fail('CAVE_HT changed'); } }
 
-console.log(`\n${nFail ? 'FAIL' : 'PASS'}: ${nPass} pass, ${nFail} fail, ${nMan} manual`);
+console.log('\n== 10. WGSL scans (shaders compile only on a GPU; these catch the known pitfalls by reading)');
+{ // every WGSL template: ls.js `const WG = \`...\``, stream.src.html `/*wgsl*/\`...\``
+  const shaders = []; { const m = /const WG = `([\s\S]*?)`;/.exec(ls); if (m) shaders.push(['game/ls.js WG', m[1]]); }
+  for (const m of read('src/stream.src.html').matchAll(/\/\*wgsl\*\/`([^`]*)`/g)) shaders.push(['stream.src.html', m[1]]);
+  const vec3s = new Set(['SV']);  // module-level vec3 constants whose use as a scalar is a type error
+  for (const [, w] of shaders) for (const m of w.matchAll(/const (\w+)\s*=\s*vec3f\(/g)) vec3s.add(m[1]);
+  const v3re = new RegExp('\\b(' + [...vec3s].join('|') + ')\\b(?!\\s*\\.[xyzrgb])');
+  const splitArgs = s => { const out = []; let d = 0, a = ''; for (const c of s) { if ('([{'.includes(c)) d++; if (')]}'.includes(c)) d--; if (c === ',' && d === 0) { out.push(a); a = ''; } else a += c; } out.push(a); return out; };
+  let bad = [], bad2 = [], kinds = [];
+  for (const [name, w] of shaders) {
+    // functions: per function, which `let/var` names are vec3 because they hold an unswizzled vec3 constant (e.g. let al = ...*exp(-SV*d))
+    for (const fm of w.matchAll(/fn (\w+)\([^)]*\)[^{]*\{/g)) { const body = w.slice(fm.index, w.indexOf('{', fm.index) >= 0 ? (() => { let d = 0, i = w.indexOf('{', fm.index); for (; i < w.length; i++) { if (w[i] === '{') d++; else if (w[i] === '}' && --d === 0) break; } return i + 1; })() : fm.index);
+      const v3 = new Set(); for (const lm of body.matchAll(/\b(?:let|var) (\w+)\s*=([^;]*);/g)) if (v3re.test(lm[2]) && !/^\s*(?:dot|length|distance)\(/.test(lm[2])) v3.add(lm[1]);
+      for (let i = body.indexOf('vec4f('); i >= 0; i = body.indexOf('vec4f(', i + 1)) { let d = 0, j = i + 5; for (; j < body.length; j++) { if (body[j] === '(') d++; else if (body[j] === ')' && --d === 0) break; }
+        const args = splitArgs(body.slice(i + 6, j)); if (args.length !== 2) continue; const a2 = args[1];
+        // vec4f(rgb, alpha): the alpha must be scalar
+        if (v3re.test(a2)) bad.push(`${name} fn ${fm[1]}: vec4f(…, ${a2.trim().slice(0, 50)}) uses a vec3 constant without a swizzle`);
+        else for (const v of v3) if (new RegExp('\\b' + v + '\\b(?!\\s*\\.[xyzrgb])').test(a2)) bad.push(`${name} fn ${fm[1]}: vec4f(…, ${a2.trim().slice(0, 50)}) alpha uses ${v}, which is vec3 (built from ${[...vec3s].join('/')})`); }
+      // sprite kinds compared with >= on an interpolated (non-flat) varying: k = 12 can arrive as 11.9999
+      if (/let k=i\.col\.w;/.test(body)) for (const km of body.matchAll(/k>=(\d+)\.(?![\d])/g)) kinds.push(`${name} fn ${fm[1]}: k>=${km[1]}.`); } }
+  if (bad.length) for (const b of bad) hardFail('WGSL ' + b); else pass(`WGSL: no vec4f(rgb, alpha) with a vec3 alpha (${[...vec3s].join(', ')} checked)`);
+  if (kinds.length) manual(`sprite kind tests on an interpolated varying (col.w is not @interpolate(flat)); integer thresholds can misfire by 1 ulp, prefer k>N.5: ${kinds.slice(0, 8).join(' | ')}${kinds.length > 8 ? ' …' : ''}`); }
+
+console.log(`\n${nFail ? 'FAIL' : 'PASS'}:${nPass} pass, ${nFail} fail, ${nMan} manual`);
 process.exit(nFail ? 1 : 0);
