@@ -1,2 +1,241 @@
-// Tide Road (Worker 2): route spline, biome segment table, envelope-sized reef-plateau caves, content spots. See lt_features/tiderun_contract.md
-var ROAD = null;
+// Tide Road (Worker 2): the seeded route, its biome beat table, envelope-sized reef-plateau caves, content spots and the renderer's road table.
+// Interface: lt_features/tiderun_contract.md (ROAD). Pure maths: nothing here calls into ls.js at load time; only build() touches PRM/CSYS/ISL/SPOTS.
+// Geometry is laid out in road coordinates (s = metres along the route polyline, u = metres to its side) and mapped to the world through a smooth frame.
+// The renderer gets the same polyline and beat table (gmap -> g.road -> SP.rdh/rdn/rds), and colG in src/stream.src.html reads it exactly as colR() below does.
+var ROAD = (() => {
+  const SPC = 60, NN = 64, NS = 20, CW = 600, PT = -13, SPK = .3, TA = 26 * Math.PI / 180, RV = 45;  // node spacing, table capacity, cell, plateau top, stalactite cap (× radius), ramp slope, vertical-arc radius
+  const PMIN = PT - 1.3125 - .315 - .05, ROOF = PMIN - 4.3;  // plateau's guaranteed lowest top (bounded top noise + surface noise), highest allowed cave roof
+  const BEATS = ['rest', 'build', 'peakA', 'rest2', 'peakB'], TB = [[15, 20, 22, 13, 25], [15, 23, 27, 13, 32], [15, 26, 33, 14, 42]];  // seconds per beat: zone 1, zone 2, zone 3+
+  // biome terrain: P2 = [hills, noise canyons, ridges, terraces], P3 = [canyon edge, roughness, base offset, crag]; N2/N3 = the neutral plain off the road
+  const BIO = { open: [[.45, 0, 0, 0], [.82, .5, 7, .7]], kelp: [[.4, 0, 0, 0], [.82, .6, 5, .7]], spires: [[.7, 0, 3, 0], [.82, .8, 0, .9]], arches: [[.6, 0, 2, .25], [.82, .7, 0, 1]], isles: [[.8, 0, 5, 0], [.82, .9, -2, 1]],
+    canyon: [[.6, 0, 0, 0], [.82, .8, 0, 1.2]], islands: [[.5, 0, 0, 0], [.82, .6, -3, .8]], cave: [[.4, 0, 0, 0], [.82, .6, -9, .8]] }, N2 = [.8, 0, 4, 0], N3 = [.82, .8, 0, .9];
+  const HZ = { canyon: ['current', 'rockfall', 'sandfall'], islands: ['current', 'jelly'], spires: ['urchin', 'nipper'], arches: ['urchin', 'nipper'], isles: ['urchin', 'nipper'], open: ['jelly', 'geyser'], kelp: ['jelly', 'geyser'], cave: ['urchin', 'murk'] },
+    HMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, nipper: 3, rockfall: 3, sandfall: 3 };
+  const CNAME = ['The Lantern Hollow', 'The Glass Vault', 'The Coral Throat', 'The Tide Halls', 'The Sunken Nave', 'The Pearl Gallery', 'The Ember Deep', 'The Whale Road'];
+  const clp = (v, a, b) => v < a ? a : v > b ? b : v, sst = (a, b, x) => { const t = clp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, mix = (a, b, t) => a * (1 - t) + b * t;
+  // the renderer's hash and value noise (S_N), so heights here match the GPU
+  const hu = x => { let v = (Math.imul(x >>> 0, 747796405) + 2891336453) >>> 0; v = Math.imul(((v >>> ((v >>> 28) + 4)) ^ v) >>> 0, 277803737) >>> 0; return ((v >>> 22) ^ v) >>> 0; };
+  const h3 = (x, y, z) => hu((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0) * 2.3283064e-10;
+  const n3 = (x, y, z) => { const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z), wx = x - ix, wy = y - iy, wz = z - iz, sx = wx * wx * (3 - 2 * wx), sy = wy * wy * (3 - 2 * wy), sz = wz * wz * (3 - 2 * wz);
+    const a = mix(mix(h3(ix, iy, iz), h3(ix + 1, iy, iz), sx), mix(h3(ix, iy + 1, iz), h3(ix + 1, iy + 1, iz), sx), sy), b = mix(mix(h3(ix, iy, iz + 1), h3(ix + 1, iy, iz + 1), sx), mix(h3(ix, iy + 1, iz + 1), h3(ix + 1, iy + 1, iz + 1), sx), sy); return mix(a, b, sz) * 2 - 1; };
+  const fbm = (x, y, z, o) => { let a = .5, s = 0; for (let i = 0; i < o; i++) { s += a * n3(x, y, z); const X = (-.8 * y - .6 * z) * 2.03 + 1.3, Y = (.8 * x + .36 * y - .48 * z) * 2.03 + 7.1, Z = (.6 * x - .48 * y + .64 * z) * 2.03 + 4.7; x = X; y = Y; z = Z; a *= .5; } return s; };
+  // swimmer envelope (sized against the Sailfin: base 17, +0.25 m/s per fish, turns 20% wider above 25 m/s)
+  const nExp = z => Math.min(40, 4 + 8 * z), rtExp = n => { const v = 17 + .25 * Math.min(Math.max(n, 0), 40); return (6 + 14 * clp((v - 13) / 14, 0, 1)) * (v > 25 ? 1.2 : 1); }, tunR = rt => Math.max(7, .55 * rt + 3);
+  let SEED = 1, FL = -36, SD = 47.5, CPS = [], ND = [], SG = [], CX = 0, CZ = 0, GJ = 1, GT = 0, GP = null, GQ = null, GD = 0;
+  const rng = (a, b) => { let h = hu((SEED ^ Math.imul(a + 0x51ed, 0x9E3779B1) ^ Math.imul(b + 0x2545, 0x85EBCA77)) >>> 0); return () => (h = hu((h + 0x6D2B79F5) >>> 0)) / 4294967296; };
+  const syncD = () => { if (typeof D === 'undefined' || !D) return; const f = D.floor != null ? D.floor : -36, s = D.seed != null ? D.seed : 47.5; if (f !== FL || s !== SD) { FL = f; SD = s; for (const S of SG) { S.pc = null; S.sp = null; } } };
+
+  // ---------------------------------------------------------------- the route: a Catmull-Rom spline through control points every 300 m, resampled to a 60 m polyline
+  function ctrl(k) { while (CPS.length <= k) { const i = CPS.length; if (i < 3) { CPS.push({ x: 0, z: (i - 1) * 300, th: 0 }); continue; } const p = CPS[i - 1], r = rng(1, i), th = clp(p.th * .55 + (r() - .5) * .9, -.55, .55); CPS.push({ x: p.x + 300 * Math.sin(th), z: p.z + 300 * Math.cos(th), th }); } return CPS[k]; }
+  function cr(j, t) { const a = ctrl(j - 1), b = ctrl(j), c = ctrl(j + 1), d = ctrl(j + 2), t2 = t * t, t3 = t2 * t, f = (p0, p1, p2, p3) => .5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3); return [f(a.x, b.x, c.x, d.x), f(a.z, b.z, c.z, d.z)]; }
+  function grow() { for (;;) { if (!GQ) { GT += .025; if (GT > .99999) { GT = 0; GJ++; } GQ = cr(GJ, GT); } const dx = GQ[0] - GP[0], dz = GQ[1] - GP[1], L = Math.hypot(dx, dz);
+    if (GD + L >= SPC) { const f = (SPC - GD) / L; GP = [GP[0] + dx * f, GP[1] + dz * f]; GD = 0; const x = Math.fround(GP[0]), z = Math.fround(GP[1]), p = ND[ND.length - 1]; ND.push({ x, z, s: Math.fround(p.s + Math.hypot(x - p.x, z - p.z)) }); return; } GD += L; GP = GQ; GQ = null; } }
+  const needS = s => { while (ND[ND.length - 1].s < s) grow(); }, needZ = z => { while (ND[ND.length - 1].z < z) grow(); };
+  const bsr = (k, v) => { let lo = 0, hi = ND.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ND[m][k] <= v) lo = m; else hi = m - 1; } return lo; };  // last node with ND[i][k] <= v (z and s both rise along the road)
+  const tg = i => { const a = ND[Math.max(0, i - 1)], b = ND[i], c = ND[i + 1]; let x = 0, z = 0; if (i > 0) { const l = Math.hypot(b.x - a.x, b.z - a.z); x += (b.x - a.x) / l; z += (b.z - a.z) / l; } const l2 = Math.hypot(c.x - b.x, c.z - b.z); x += (c.x - b.x) / l2; z += (c.z - b.z) / l2; const l = Math.hypot(x, z); return [x / l, z / l]; };
+  // a smooth (C1 Hermite) frame through the nodes, so geometry laid out along the road has no kinks where the polyline has them
+  function fr(s) { needS(s + SPC * 3); const i = bsr('s', s), A = ND[i], B = ND[i + 1], t = (s - A.s) / (B.s - A.s), ta = tg(i), tb = tg(i + 1), L = Math.hypot(B.x - A.x, B.z - A.z), t2 = t * t, t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = 3 * t2 - 2 * t3, h11 = t3 - t2, d00 = 6 * t2 - 6 * t, d10 = 3 * t2 - 4 * t + 1, d01 = 6 * t - 6 * t2, d11 = 3 * t2 - 2 * t;
+    const tx = d00 * A.x + d10 * L * ta[0] + d01 * B.x + d11 * L * tb[0], tz = d00 * A.z + d10 * L * ta[1] + d01 * B.z + d11 * L * tb[1], l = Math.hypot(tx, tz);
+    return { x: h00 * A.x + h10 * L * ta[0] + h01 * B.x + h11 * L * tb[0], z: h00 * A.z + h10 * L * ta[1] + h01 * B.z + h11 * L * tb[1], tx: tx / l, tz: tz / l }; }
+  const W = (s, u) => { const f = fr(s); return [f.x + u * f.tz, f.z - u * f.tx]; };  // road coordinates -> world x,z (u > 0 to the +x side of a +z heading)
+  // nearest point of the polyline (the same search and tie-break as rdQ() in the renderer)
+  // road coordinates of a point: mitred slabs between the nodes' bisector planes (node tangent = heading angle `a`), so s and u are continuous across
+  // the polyline's joints (plain nearest-point projection jumps s on the inside of every bend). The same test, order and tie-break as rdQ() in the renderer.
+  const na = i => { const N = ND[i]; if (N.a == null) { const t = tg(i); N.a = Math.fround(Math.atan2(t[0], t[1])); } return N.a; };
+  function near(x, z) { needZ(z + 400); const k = bsr('z', z); let bd = Infinity, bi = -1, bt = 0, bu = 0, bT = null;
+    const test = i => { const A = ND[i], B = ND[i + 1], aa = na(i), ab = na(i + 1), tax = Math.sin(aa), taz = Math.cos(aa), tbx = Math.sin(ab), tbz = Math.cos(ab), da = (x - A.x) * tax + (z - A.z) * taz, db = (x - B.x) * tbx + (z - B.z) * tbz;
+      if (!(da >= 0 && db <= 0)) return; const t = da / Math.max(da - db, 1e-6), px = A.x + (B.x - A.x) * t, pz = A.z + (B.z - A.z) * t; let Tx = tax + (tbx - tax) * t, Tz = taz + (tbz - taz) * t; const l = Math.hypot(Tx, Tz); Tx /= l; Tz /= l;
+      const u = Tz * (x - px) - Tx * (z - pz), au = Math.abs(u); if (au < bd || (au === bd && i < bi)) { bd = au; bi = i; bt = t; bu = u; bT = [Tx, Tz]; } };
+    for (let i = k; i >= 0; i--) { if (z - ND[i + 1].z > bd + SPC) break; test(i); } for (let i = k + 1; i < ND.length - 1; i++) { if (ND[i].z - z > bd + SPC) break; test(i); }
+    if (bi < 0) { const A = ND[0], a = na(0), tx = Math.sin(a), tz = Math.cos(a), d = Math.hypot(x - A.x, z - A.z); return { d, s: A.s, u: d, dir: [tx, tz], i: 0 }; }
+    const A = ND[bi], B = ND[bi + 1]; return { d: bd, s: A.s + (B.s - A.s) * bt, u: bu, dir: bT, i: bi }; }
+
+  // ---------------------------------------------------------------- the beat table: rest -> build -> peakA -> rest2 -> peakB (cave), one zone per cycle, lengths from time × pace
+  function mkSeg(i) { needS((i ? SG[i - 1].s1 : 0) + 1500); const c = i / 5 | 0, b = i % 5, zone = c + 1, nE = nExp(zone), rt = rtExp(nE), R = rng(2, i), pace = .85 * (15 + .125 * nE), L = TB[Math.min(zone - 1, 2)][b] * pace, s0 = i ? SG[i - 1].s1 : 0;
+    let biome = 'open'; if (b === 0) biome = i && R() < .4 ? 'kelp' : 'open'; else if (b === 1) { const o = ['spires', 'arches', 'isles'].filter(v => !(i >= 5 && SG[i - 5].biome === v)); biome = o[R() * o.length | 0]; } else if (b === 2) biome = i === 2 || R() < .62 ? 'canyon' : 'islands'; else if (b === 4) biome = 'cave';
+    const S = { i, s0, s1: s0 + L, t0: i ? s0 : -2000, L, beat: BEATS[b], biome, zone, nExp: nE, Rt: rt, kind: biome === 'canyon' ? 1 : biome === 'cave' ? 2 : 0, P2: BIO[biome][0], P3: BIO[biome][1], S3: [0, 0, 0, 0], PT: 0, pc: null, sp: null };
+    if (S.kind === 1) { S.W = rt + 7; S.A = .3; S.S3 = [0, S.W, S.A, 22]; }
+    SG.push(S);
+    if (S.kind === 2) caveLay(S);
+    if (biome === 'islands') { const r = rng(6, i), n = 3; S.isl = []; for (let k = 0; k < n; k++) { const Ri = 55 + r() * 20, s = s0 + 90 + k * (L - 180) / (n - 1), u = (k % 2 ? 1 : -1) * (1.25 * Ri + rt + 6), w = W(s, u); S.isl.push([w[0], w[1], Ri, 5 + r() * 8, s, u]); } }
+    return S; }
+  function segS(s) { while (!SG.length || SG[SG.length - 1].s1 <= s) mkSeg(SG.length); let lo = 0, hi = SG.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (SG[m].s1 > s) hi = m; else lo = m + 1; } return SG[lo]; }
+  const segI = i => { while (SG.length <= i) mkSeg(SG.length); return SG[i]; };
+  const mvC = (S, s) => S.A * (22 * Math.sin(s * .011) + 9 * Math.sin(s * .029 + 1.3));  // canyon centre offset (the renderer's X4 meander, along the road)
+
+  // ---------------------------------------------------------------- terrain mirror: colG() of the renderer in road mode (without landmark flattening and the dive-only X4 canyon)
+  function colR(x, z) { const Q = near(x, z), d = Q.d, s = Q.s, u = Q.u, wr = 1 - sst(100, 160, d), sd = SD; let a2 = [0, 0, 0, 0], a3 = [0, 0, 0, 0], ws = 0, cw = 0, cp = [0, 0, 0, 0], RP = [0, 0, 0];
+    const S0 = segS(s); for (let i = Math.max(0, S0.i - 1); i <= S0.i + 1; i++) { const S = segI(i), w = sst(S.t0 - 30, S.t0 + 30, s) * (1 - sst(S.s1 - 30, S.s1 + 30, s)); if (w <= 0) continue; ws += w;
+      for (let k = 0; k < 4; k++) { a2[k] += w * S.P2[k]; a3[k] += w * S.P3[k]; }
+      if (S.kind === 1) { cw += w; for (let k = 0; k < 4; k++) cp[k] += w * S.S3[k]; }
+      if (S.kind === 2) { const q = S.S3, wp = sst(q[1] - 25, q[1], s) * (1 - sst(q[2], q[2] + 25, s)) * (1 - sst(q[3] - 25, q[3], d)); if (wp > RP[0]) RP = [wp, S.PT, q[0]]; } }
+    const P2 = N2.map((n, k) => mix(n, a2[k] + (1 - ws) * n, wr)), P3 = N3.map((n, k) => mix(n, a3[k] + (1 - ws) * n, wr)), bo = P3[2];
+    let h = FL + 9 * P2[0] * fbm(x * .0035, z * .0035, sd, 4) + 3.5 * P3[1] * fbm(x * .013, z * .013, sd + 3, 3) + bo;
+    let cn = 1 - Math.abs(fbm(x * .0028, z * .0028, sd + 7, 3) * 2); h -= P2[1] * sst(P3[0], .96, cn);
+    if (cw > 0) { const rc = cw * wr, Wc = cp[1] / cw, Ac = cp[2] / cw, rise = cp[3] / cw, mv = Ac * (22 * Math.sin(s * .011) + 9 * Math.sin(s * .029 + 1.3)), wl = sst(Wc, Wc + 22, Math.abs(u - mv));
+      const fl = FL - 2 + 2.5 * fbm(x * .02, z * .02, sd + 5, 2), top = Math.max(h, FL + rise + 3 * fbm(x * .011, z * .011, sd + 83, 2)); h = mix(h, mix(fl, top, wl), rc); cn = Math.max(cn, rc * (1 - Math.abs(2 * wl - 1))); }
+    let rd = 1 - Math.abs(fbm(x * .0024, z * .0024, sd + 11, 3) * 2); h += P2[2] * sst(.85, .98, rd) * (.6 + .4 * fbm(x * .02, z * .02, sd, 2));
+    if (P2[3] > 0) { const hh = (h - FL) / 6, th = FL + (Math.floor(hh) + sst(.3, .7, hh - Math.floor(hh))) * 6; h = mix(h, th, P2[3]); }
+    let crag = P3[3];
+    if (RP[0] > 0) { let pt = RP[1] + 1.5 * fbm(x * .02, z * .02, sd + 71, 3); if (RP[2] > 0) { const hw = 1 - sst(7, 12, Math.hypot(s - RP[2], u)); pt = mix(pt, -24, hw); } h = mix(h, pt, RP[0]); cn *= 1 - RP[0]; rd *= 1 - RP[0]; crag = mix(crag, .6, RP[0]); }
+    for (let i = Math.max(0, S0.i - 2); i <= S0.i + 2; i++) { const S = segI(i); if (!S.isl) continue; for (const I of S.isl) { const r = Math.hypot(x - I[0], z - I[1]); if (r >= I[2] * 1.6) continue; const w = fbm(x * .006, z * .006, sd + 61, 3), t = clp(1 - r / (I[2] * (1 + .5 * w)), 0, 1), rid = 1 - Math.abs(fbm(x * .017, z * .017, sd + 67, 3) * 2);
+      h = Math.max(h, Math.min(h, FL) + (-15 - Math.min(h, FL)) * sst(0, .55, t) + (I[3] + 15) * sst(.5, .6, t) + 16 * t * (1 - t) * (rid - .45)); } }
+    return { h, cn, rd, crag, wp: RP[0], sky: RP[2] > 0 && Math.hypot(s - RP[2], u) < 13, s, u, d }; }
+  // lowest the rock surface can be at x,z: the surface-net noise of sdG3 displaces it by at most 2·(1.2·crag·0.875·S + 0.35·crag·0.75)
+  const topMin = (x, z, c) => { c = c || colR(x, z); return c.h - 2 * (1.2 * c.crag * .875 * sst(.75, .9, Math.max(c.cn, c.rd)) + .35 * c.crag * .75) - .05; };
+  const plateauMin = (x, z) => { const c = colR(x, z); return c.wp >= 1 && !c.sky ? PMIN : topMin(x, z, c); };
+
+  // ---------------------------------------------------------------- caves: laid out by a 3D turtle in road coordinates, sized from the swimmer's envelope
+  // One gallery that follows the road: a ramp down from a notch in the plateau's near cliff (≤ 26°, funnel 16 m → tunnel), a weave of arcs (radius ≥ max(Rt,24)+7),
+  // a turnaround chamber (gold ring), a side loop through a second chamber (×4 ring), and a ramp up to a notch in the far cliff. Zone 1: ramp, one chamber under a skylight, ramp.
+  function caveLay(S) { const rt = S.Rt, z1 = S.zone === 1, rT = tunR(rt) + 1, Rf = Math.max(16, rT + 3), rtc = z1 ? rt : Math.max(rt, 24), rho = rtc + 10, dv = RV * (1 - Math.cos(TA));
+    // chambers: the renderer's ellipsoid distance is (|q.xz, q.y·R/V| − R)·V/R, so sideways clearance shrinks by V/R; zone 2+ chambers take a full-lock turn at the Dash's Rt 24
+    const yc = Math.min(ROOF - (z1 ? 14 : 19), ROOF - rT - dv), V = z1 ? 14 : Math.min(19, yc + 57.7), Rc = z1 ? 22 : rtc + 12;
+    const lay = flip => { const R = rng(5, S.i), caps = [], main = [], loop = [], cham = []; let P = [0, 0, -12.5], ph = 0, pt = -TA, rc = Rf, out = main, sl = 0, ls = [0, 0]; main.push(P.slice());
+    const mv = (L, r1, k) => { if (k === 't' && L > 25) { const n = Math.ceil(L / 25), r0 = rc; for (let j = 1; j <= n; j++) mv(L / n, r0 + (r1 - r0) * j / n, 'T'); for (let j = 1; j <= n; j++) caps[caps.length - j].k = 't'; return; }  // long tunnels in <= 25 m pieces, so they bend with the road
+      const Q = [P[0] + Math.cos(pt) * Math.cos(ph) * L, P[1] + Math.cos(pt) * Math.sin(ph) * L, P[2] + Math.sin(pt) * L]; caps.push({ a: [...P, rc], b: [...Q, r1], k }); P = Q; rc = r1; out.push(P.slice()); };
+    const harc = (ang, rr = rho) => { const n = Math.max(1, Math.ceil(Math.abs(ang) / .42)), da = ang / n, L = 2 * rr * Math.sin(Math.abs(da) / 2); for (let k = 0; k < n; k++) { ph += da / 2; mv(L, rT, 't'); ph += da / 2; } };
+    const varc = (dp) => { const n = Math.max(1, Math.ceil(Math.abs(dp) / .2)), da = dp / n, L = 2 * RV * Math.sin(Math.abs(da) / 2); for (let k = 0; k < n; k++) { pt += da / 2; mv(L, rT, 't'); pt += da / 2; } };
+    const chamber = (Rr, Vv, hl, lst, m) => { const cs = P[0] + hl + Rr - 4; caps.push({ a: [cs - hl, P[1], P[2], -Rr], b: [cs + hl, P[1], P[2], -Vv], k: 'c' }); lst.push({ s: cs, u: P[1], y: P[2], R: Rr, V: Vv, hl, m }); mv(2 * (hl + Rr - 4), rT, 't'); };
+    // the way in: one straight 'm' (mouth) capsule from the notch down to where a tunnel's roof clears the plateau by 4 m, more ramp, then level out
+    mv((-12.5 - (ROOF - rT)) / Math.sin(TA), rT, 'm'); const rest = (P[2] - (yc + dv)) / Math.sin(TA); if (rest > .5) mv(rest, rT, 't'); varc(TA);
+    if (z1) { mv(6, rT, 't'); chamber(Rc, V, 4, cham, 2); mv(6, rT, 't'); }
+    else { mv(10, rT, 't'); const sg = (R() < .5 ? 1 : -1) * flip, th = .45 + R() * .2; if (S.zone > 2) { harc(sg * th); harc(-2 * sg * th); harc(sg * th); mv(8, rT, 't'); } chamber(Rc, V, 8, cham, 2); mv(10, rT, 't');
+      // side loop: leaves 3 m into the next straight (inside it, so it's a branch and not a kink), swings 2*rho out through a second chamber, and rejoins 3 m before its end
+      const Rs = Rc, Ls = 2 * (8 + Rs - 4), Lm = 4 * (rho + 4) + Ls + 6, P0 = P.slice(); sl = -sg; ls = [P0[0], P0[0] + Lm]; mv(Lm, rT, 't'); const Pend = P.slice();
+      out = loop; P = [P0[0] + 3, P0[1], P0[2]]; ph = 0; pt = 0; rc = rT; loop.push(P.slice()); harc(sl * Math.PI / 2, rho + 4); harc(-sl * Math.PI / 2, rho + 4); chamber(Rs, V, 8, cham, 4); harc(-sl * Math.PI / 2, rho + 4); harc(sl * Math.PI / 2, rho + 4);
+      out = main; P = Pend; ph = 0; pt = 0; rc = rT; mv(10, rT, 't'); }
+    // the way out: level -> ramp up -> 'm' capsule up to the far notch
+    varc(TA); const up = ((ROOF - rT) - P[2]) / Math.sin(TA); if (up > .5) mv(up, rT, 't'); mv((-12.5 - P[2]) / Math.sin(TA), Rf, 'm');
+    return { caps, main, loop, cham, sl, ls, Lc: P[0] }; };
+    // the side loop goes to the outside of the road's bend there (on the inside the road frame squeezes its arcs)
+    let Ly = lay(1); const Lc = Ly.Lc, so = S.s0 + Math.max(60, (S.L - Lc) / 2); if (so + Lc + 60 > S.s1) { S.s1 = so + Lc + 60; S.L = S.s1 - S.s0; }
+    if (Ly.sl) { const t1 = fr(so + Ly.ls[0]), t2 = fr(so + Ly.ls[1]), want = t1.tx * t2.tz - t1.tz * t2.tx < 0 ? -1 : 1; if (want !== Ly.sl) Ly = lay(-1); }
+    const { caps, main, loop, cham } = Ly;
+    let um = 0; for (const c of caps) for (const e of [c.a, c.b]) um = Math.max(um, Math.abs(e[1]) + Math.abs(e[3]));
+    const sky = z1 ? so + cham[0].s : 0; S.PT = PT; S.S3 = [sky, so + 6, so + Lc - 6, um + 33];
+    // to the world
+    const toW = p => { const w = W(so + p[0], p[1]); return [w[0], p[2], w[1]]; }, segs = caps.map(c => { const a = toW(c.a), b = toW(c.b); return [a[0], a[1], a[2], c.a[3], b[0], b[1], b[2], c.b[3]]; });
+    const chW = cham.map(c => { const w = toW([c.s, c.u, c.y]), f = fr(so + c.s); return { x: w[0], y: w[1], z: w[2], nx: f.tx, nz: f.tz, R: c.R, V: c.V, hl: c.hl, m: c.m }; });
+    const mainW = main.map(p => toW(p).concat(so + p[0])), loopW = loop.map(p => toW(p).concat(so + p[0]));
+    let cx = 0, cz = 0, ylo = 1e9, yhi = -1e9; for (const q of segs) { cx += q[0] + q[4]; cz += q[2] + q[6]; } cx /= segs.length * 2; cz /= segs.length * 2;
+    const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]; for (const q of segs) for (const o of [0, 4]) { const rh = q[3] < 0 ? -q[3] : q[o + 3], rv = q[3] < 0 ? -q[7] : q[o + 3]; ylo = Math.min(ylo, q[o + 1] - rv); yhi = Math.max(yhi, q[o + 1] + rv); b[0] = Math.min(b[0], q[o] - rh); b[1] = Math.min(b[1], q[o + 1] - rv); b[2] = Math.min(b[2], q[o + 2] - rh); b[3] = Math.max(b[3], q[o] + rh); b[4] = Math.max(b[4], Math.min(-6, q[o + 1] + rv)); b[5] = Math.max(b[5], q[o + 2] + rh); }
+    const cy = (ylo + Math.min(yhi, -8)) / 2; let Rb = 0; for (const q of segs) for (const o of [0, 4]) Rb = Math.max(Rb, Math.hypot(q[o] - cx, q[o + 1] - cy, q[o + 2] - cz) + Math.max(Math.abs(q[3]), Math.abs(q[7])));
+    const m0 = mainW[0], m1 = mainW[mainW.length - 1];
+    S.cave = { x: cx, y: cy, z: cz, R: Rb + 6, segs, b, ents: [[m0[0], m0[2]], [m1[0], m1[2]]], n: CNAME[(S.i / 5 | 0) % CNAME.length], told: 0, ex: m0[0], ez: m0[2], top: PMIN, road: 1, zone: S.zone, Rt: rt, rT, Rf,
+      cham: chW.filter(c => c.m === 2).map(c => ({ x: c.x, y: c.y, z: c.z, nx: c.nx, nz: c.nz, R: c.R })), uturn: chW, fishS: [], route: mainW, loop: loopW, kinds: caps.map(c => c.k), sIn: so, sOut: so + Lc, sky: sky ? toW([cham[0].s, cham[0].u, -13]) : null }; }
+
+  // ---------------------------------------------------------------- set pieces per beat (deterministic per segment; anchored to the cell they stand in)
+  const fl = (x, z) => colR(x, z).h;
+  function poisson(r, sA, sB, uA, uB, dmin, tries, ok) { const P = []; for (let t = 0; t < tries; t++) { const s = sA + r() * (sB - sA), u = (r() < .5 ? -1 : 1) * (uA + r() * (uB - uA)); if (P.every(p => Math.hypot(p[0] - s, p[1] - u) >= dmin) && (!ok || ok(s, u))) P.push([s, u]); } return P; }
+  function pieces(S) { if (S.pc) return S.pc; const r = rng(3, S.i), rt = S.Rt, out = []; const dir = s => { const f = fr(s); return Math.atan2(f.tx, f.tz); };
+    const spire = (s, u, top0, rr, lean) => { const w = W(s, u), h = fl(w[0], w[1]); out.push({ k: 5, x: w[0], y: 0, z: w[1], b0: Math.min(-4, h + top0), b1: rr, b2: lean, yaw: 0, s, u, rad: rr + Math.abs(lean) }); };
+    const arch = (s, u, Ra, tb) => { const w = W(s, u), h = fl(w[0], w[1]), y = h + Ra * .45; out.push({ k: 4, x: w[0], y, z: w[1], b0: Ra, b1: tb, b2: 0, yaw: dir(s), s, u, rad: Ra + tb, eye: (h + y + Ra - tb) / 2, h }); };
+    if (S.biome === 'spires') for (const [s, u] of poisson(r, S.s0 + 70, S.s1 - 60, 9, 60, 2 * rt + 2 * 2.8 + 4 + 7, 260)) spire(s, u, 14 + r() * 16, 1.6 + r() * 1.2, (r() - .5) * 4);
+    if (S.biome === 'arches') for (let s = S.s0 + 78; s < S.s1 - 70; s += Math.max(2.6 * rt, 50) + r() * 15) arch(s, (r() - .5) * 8, 11 + r() * 3, 1.5 + r() * .6);
+    if (S.biome === 'isles') for (const [s, u] of poisson(r, S.s0 + 75, S.s1 - 60, 14, 55, 2 * rt + 2 * 8 + 7, 200)) { const w = W(s, u), h = fl(w[0], w[1]); out.push({ k: 2, x: w[0], y: Math.min(-14, h + 10 + r() * 10), z: w[1], b0: 5 + r() * 3, b1: 2.5 + r() * 1.5, b2: 5 + r() * 3, yaw: r() * 3, s, u, rad: 9.5 }); }
+    if (S.biome === 'canyon') { let k = 0; for (let s = S.s0 + 70; s < S.s1 - 80; s += 3 * rt + 10 + r() * 8, k++) { const m = mvC(S, s);  // pillar slalom down the canyon, an arch across it every third slot
+      if (k % 3 === 2) arch(s, m, 12, 1.6); else spire(s, m + (k % 2 ? 1 : -1) * (S.W - 4), 20 + r() * 4, 2.2 + r(), 0); } }
+    return S.pc = out; }
+
+  // ---------------------------------------------------------------- content spots per beat
+  function hardNear(S, x, y, z) { let d = 99; for (const p of pieces(S)) { const dx = x - p.x, dz = z - p.z; if (Math.abs(dx) > 40 || Math.abs(dz) > 40) continue; let e;
+      if (p.k === 5) { const by = p.b0 + 64, py = y + 64, t = clp((dx * p.b2 + py * by) / (p.b2 * p.b2 + by * by), 0, 1); e = Math.hypot(dx - p.b2 * t, py - by * t, dz) - p.b1; }
+      else if (p.k === 4) { const c = Math.cos(p.yaw), s = Math.sin(p.yaw), lx = dx * c - dz * s, lz = dx * s + dz * c; e = Math.hypot(Math.hypot(lx, y - p.y) - p.b0, lz) - p.b1 - .25; }
+      else { const c = Math.cos(p.yaw), s = Math.sin(p.yaw), lx = dx * c - dz * s, lz = dx * s + dz * c, ly = y - p.y; e = (Math.hypot(lx / p.b0, ly * (ly < 0 ? .55 : 1) / p.b1, lz / p.b2) - 1) * Math.min(p.b0, p.b1, p.b2) - 1.6; }
+      d = Math.min(d, e); } return d; }
+  function spotsOf(S) { if (S.sp) return S.sp; const r = rng(4, S.i), out = [], rt = S.Rt, z = S.zone, b = BEATS.indexOf(S.beat), sa = Math.max(S.s0, 40), dirAt = s => { const f = fr(s); return [f.tx, f.tz]; };
+    const fish = (sA, sB, n, uf, yf, ex) => { const pts = []; for (let k = 0; k < n; k++) { const t = n > 1 ? k / (n - 1) : 0, s = sA + (sB - sA) * t, w = W(s, uf(t, s)), y = clp(yf(w[0], w[1], t, s), -58, -9); if (S.kind !== 2 && hardNear(S, w[0], y, w[1]) < 3.5) continue; pts.push([w[0], y, w[1]]); } if (pts.length > 2) out.push(Object.assign({ k: 'fish', pts }, ex || {})); };
+    const ring = (s, u, y, m, rad) => { const w = W(s, u), d = dirAt(s); out.push({ k: 'ring', x: w[0], y, z: w[1], nx: d[0], nz: d[1], rad, m }); };
+    const haz = (type, s, u, y, ex) => { const w = W(s, u), d = dirAt(s); out.push(Object.assign({ k: 'haz', type, x: w[0], y: y != null ? y : clp(fl(w[0], w[1]) + 10, -40, -12), z: w[1], dx: d[0], dz: d[1], zone: z, beat: S.beat, biome: S.biome, s }, ex)); };
+    const fy = (o, lo = -40, hi = -12) => (x, zz) => clp(fl(x, zz) + o, lo, hi);
+    if (b === 0 || b === 3) { // rest: wide open, dense fish fields, a white ring; a whale-ring marker after each peak
+      for (let k = 0; k < 4; k++) { const sA = sa + 25 + k * (S.s1 - sa - 70) / 4, u0 = (r() - .5) * 60, p = r(), o = 6 + r() * 6;
+        fish(sA, sA + 36, 14, p < .5 ? (t => u0 + 6 * Math.sin(t * 6.283)) : (t => u0 + 10 * Math.sin(t * 3.14)), p < .5 ? fy(o) : ((x, zz, t) => clp(fl(x, zz) + o + 3 * Math.sin(t * 9.4), -40, -12))); }
+      { const s = Math.max(sa + 60, S.s0 + .45 * S.L), w = W(s, 0); ring(s, 0, clp(fl(w[0], w[1]) + 10, -36, -12), 1, 5); }
+      if (S.i > 0 && (b === 3 || b === 0)) { const s = S.s0 + .72 * S.L, w = W(s, 0), d = dirAt(s); out.push({ k: 'whale', x: w[0], y: -16, z: w[1], nx: d[0], nz: d[1] }); } }
+    else if (S.kind === 0 && b === 1) { // build: slalom strings through the gaps (arch eyes in an arch field), the golden shoal at the end
+      if (S.biome === 'arches') for (const p of pieces(S)) fish(p.s - 14, p.s + 14, 11, () => p.u, () => p.eye);
+      else for (let s = S.s0 + 30; s < S.s1 - 100; s += 70) { const ph = r() * 6.28; fish(s, s + 38, 14, t => 7 * Math.sin(t * 6.283 + ph), fy(S.biome === 'isles' ? 6 : 8)); }
+      fish(S.s1 - 52, S.s1 - 8, 18, t => 3 * Math.sin(t * 12.57), (x, zz, t) => clp(fl(x, zz) + 9 + 2 * Math.sin(t * 6.283), -36, -12), { gold: 1 }); }
+    else if (S.biome === 'canyon') { // pillar slalom: the fish line swings away from each pillar; gold rings in the arches and at the exit
+      const pc = pieces(S), yC = FL - 2 + 8; for (let s = S.s0 + 40; s < S.s1 - 60; s += 48) fish(s, s + 45, 16, (t, ss) => { let u = mvC(S, ss); for (const p of pc) if (p.k === 5 && Math.abs(p.s - ss) < 1.6 * rt) u -= Math.sign(p.u - mvC(S, p.s)) * (S.W * .45) * (1 - Math.abs(p.s - ss) / (1.6 * rt)); return u; }, () => yC);
+      for (const p of pc) if (p.k === 4) { const d = dirAt(p.s); out.push({ k: 'ring', x: p.x, y: p.eye, z: p.z, nx: d[0], nz: d[1], rad: 3.6, m: 2 }); }
+      ring(S.s1 - 40, mvC(S, S.s1 - 40), yC + 1, 2, 3.6); }
+    else if (S.biome === 'islands') { for (const I of S.isl) fish(I[4] - 30, I[4] + 30, 18, t => -Math.sign(I[5]) * 8 * Math.sin(t * 3.14), fy(9)); const s = S.s1 - 40, w = W(s, 0); ring(s, 0, clp(fl(w[0], w[1]) + 10, -34, -12), 2, 3.6); }
+    else if (S.kind === 2) { const C = S.cave; // cave: a line in towards the notch, strings down the gallery and round the loop, gold in the turnaround chamber, ×4 in the side chamber
+      fish(C.sIn - 75, C.sIn - 22, 16, () => 0, () => -16);
+      const along = (R, step, n) => { const L = [0]; for (let i = 1; i < R.length; i++) L.push(L[i - 1] + Math.hypot(R[i][0] - R[i - 1][0], R[i][1] - R[i - 1][1], R[i][2] - R[i - 1][2])); const at = d => { let i = 0; while (i < R.length - 2 && L[i + 1] < d) i++; const t = clp((d - L[i]) / Math.max(L[i + 1] - L[i], 1e-6), 0, 1); return [0, 1, 2].map(k => R[i][k] + (R[i + 1][k] - R[i][k]) * t); };
+        const tot = L[L.length - 1]; for (let d0 = 8; d0 < tot - 8; d0 += step * n + 20) { const pts = []; for (let k = 0; k < n && d0 + k * step < tot - 4; k++) { const p = at(d0 + k * step); pts.push([p[0], p[1] - 1.5, p[2]]); } if (pts.length > 2) out.push({ k: 'fish', pts, cave: 1 }); } };
+      along(C.route, 3.2, 12); if (C.loop.length) along(C.loop, 3.2, 10);
+      for (const c of C.uturn) out.push({ k: 'ring', x: c.x, y: c.y, z: c.z, nx: c.nx, nz: c.nz, rad: c.m === 4 ? 3.2 : 3.6, m: c.m, cave: 1 }); }
+    // hazards: none on rest beats; density rises with the zone; zone 1 only gets the helpful current and sparse jellies
+    if (b !== 0 && b !== 3) { let pool = HZ[S.biome].filter(t => HMIN[t] <= z), n = Math.min(5, z);
+      if (z === 1) { pool = S.biome === 'canyon' || S.biome === 'islands' ? ['current'] : S.kind === 2 ? [] : r() < .5 ? ['jelly'] : []; n = pool.length; }
+      if (S.kind === 2 && pool.length) { const R = S.cave.route, nn = R.length; for (let k = 0; k < n; k++) { const p = R[Math.min(nn - 2, 2 + Math.floor((k + .5) / n * (nn - 4)))], t = pool[k % pool.length], d = dirAt(p[3]);
+          out.push({ k: 'haz', type: t, x: p[0], y: t === 'urchin' ? p[1] - S.cave.rT + 1.5 : p[1], z: p[2], dx: d[0], dz: d[1], r: t === 'murk' ? 9 : 6, zone: z, beat: S.beat, biome: S.biome, s: p[3], cave: 1 }); } }
+      else for (let k = 0; k < n; k++) { const s = S.s0 + 60 + (k + .3 + r() * .4) / n * (S.L - 120), t = pool[(k + (r() * 2 | 0)) % pool.length], cy = S.kind === 1;
+        if (t === 'current') haz(t, s, cy ? mvC(S, s) : 0, cy ? FL + 6 : null, { len: 110, r: 12 });
+        else if (t === 'jelly') haz(t, s, (r() < .5 ? -1 : 1) * (10 + r() * 20), null, { r: 20 });
+        else if (t === 'urchin' || t === 'geyser') { const u = (r() - .5) * 30, w = W(s, u); haz(t, s, u, fl(w[0], w[1]), t === 'geyser' ? { r: 3.5, top: -10 } : { r: 7 }); }
+        else if (t === 'nipper') haz(t, s, 0, null, {});
+        else if (t === 'rockfall') haz(t, s, mvC(S, s), FL + 20, { len: 60, r: 7 });
+        else if (t === 'sandfall') { const sd = k % 2 ? 1 : -1; haz(t, s, mvC(S, s) + sd * (S.W + 11), FL + 20, { side: sd, w: S.W * .9, len: 40 }); } } }
+    for (const it of out) { const p = it.pts ? it.pts[0] : [it.x, it.y, it.z]; it.ax = p[0]; it.az = p[2]; }
+    return S.sp = out; }
+  // segments whose road passes within `pad` metres (in z) of a z-range; the road climbs in z, so this bounds it
+  function segsZ(za, zb) { needZ(zb + 50); const a = ND[bsr('z', za)].s, b = ND[Math.min(ND.length - 1, bsr('z', zb) + 1)].s, S0 = segS(a), S1 = segS(b), o = []; for (let i = S0.i; i <= S1.i; i++) o.push(segI(i)); return o; }
+
+  // ---------------------------------------------------------------- the renderer's table: polyline nodes within 1350 m of the cell centre and the beats they touch
+  function table(cx, cz) { needZ(cz + 1500); const T = new Float32Array(4 + NN * 4 + NS * 16), R2 = 1350; let a = -1, b = -1;
+    for (let i = bsr('z', cz - R2); i < ND.length && ND[i].z <= cz + R2; i++) if (Math.hypot(ND[i].x - cx, ND[i].z - cz) <= R2) { if (a < 0) a = i; b = i; }
+    if (a < 0) { const q = near(cx, cz); a = q.i; b = q.i + 1; } else { a = Math.max(0, a - 1); b = Math.min(ND.length - 1, b + 1); }
+    while (b - a + 1 > NN) { if (Math.hypot(ND[a].x - cx, ND[a].z - cz) > Math.hypot(ND[b].x - cx, ND[b].z - cz)) a++; else b--; }
+    const sC = near(cx, cz).s; let i0 = segS(ND[a].s - 60).i, i1 = segS(ND[b].s + 60).i; while (i1 - i0 + 1 > NS) { if (sC - segI(i0).s1 > segI(i1).s0 - sC) i0++; else i1--; }
+    T.set([b - a + 1, i1 - i0 + 1, SPK, 0], 0); for (let i = a; i <= b; i++) T.set([ND[i].x, ND[i].z, ND[i].s, na(i)], 4 + (i - a) * 4);
+    for (let i = i0; i <= i1; i++) { const S = segI(i), o = 4 + NN * 4 + (i - i0) * 16; T.set([S.t0, S.s1, S.kind, S.PT], o); T.set(S.P2, o + 4); T.set(S.P3, o + 8); T.set(S.S3, o + 12); }
+    return T; }
+
+  // ---------------------------------------------------------------- build: the road's content for the 3×3 cells around (px, pz)
+  // ls.js calls build() after clearing the cell content and before its generic fill, and post() after the fill. Every road piece belongs to the cell it
+  // stands in, so a cell's pieces are the same whenever it is in the window (terrain chunks bake them in). Caves go in whole when they touch the window.
+  function build(px, pz) { syncD(); const ci = Math.floor(px / CW), cj = Math.floor(pz / CW), x0 = (ci - 1) * CW, x1 = (ci + 2) * CW, z0 = (cj - 1) * CW, z1 = (cj + 2) * CW, inW = (x, z) => x >= x0 && x < x1 && z >= z0 && z < z1;
+    CX = (ci + .5) * CW; CZ = (cj + .5) * CW; needZ(z1 + 900); const SS = segsZ(z0 - 700, z1 + 700);
+    for (const S of SS) { for (const p of pieces(S)) if (inW(p.x, p.z)) { const q = prim(p.k, p.x, p.y, p.z, p.b0, p.b1, p.b2, p.yaw); if (q) q.road = 1; if (typeof SPOTS !== 'undefined') SPOTS.push({ x: p.x, z: p.z, r: p.rad + 4 }); }
+      if (S.isl && typeof ISL !== 'undefined') for (const I of S.isl) if (inW(I[0], I[1])) ISL.push(I.slice(0, 4)); }
+    const cv = SS.filter(S => S.cave && S.cave.b[3] >= x0 && S.cave.b[0] < x1 && S.cave.b[5] >= z0 && S.cave.b[2] < z1).map(S => S.cave).sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)).slice(0, 2);
+    for (const C of cv) { C.told = typeof TOLD !== 'undefined' && TOLD.has(Math.round(C.ex) + ',' + Math.round(C.ez)) ? 1 : 0; if (typeof SPOTS !== 'undefined') SPOTS.push({ x: C.x, z: C.z, r: C.R }); }
+    for (let k = CSYS.length - 1; k >= 0; k--) if (CSYS[k].road) CSYS.splice(k, 1); CSYS.unshift(...cv);
+    if (typeof SPOTS !== 'undefined') for (let i = bsr('z', z0 - 200); i < ND.length && ND[i].z < z1 + 200; i++) SPOTS.push({ x: ND[i].x, z: ND[i].z, r: 70 });  // the generic fill keeps off the corridor
+    post(px, pz); }
+  // prune whatever generic fill still landed on the corridor, put the road's prims after the landmarks (LMA..LMB is the landmark range), keep ≤ 256 prims, ≤ 8 systems, ≤ 96 segments
+  function post(px, pz) { const nr = (x, z, r) => near(x, z).d < 140 + r, sz = p => p.k === 7 ? p.b0 * 1.5 : p.k === 5 ? p.b1 + 3 : p.k === 4 || p.k === 1 ? p.b0 + p.b1 : p.k === 6 ? p.b1 * 1.35 : Math.max(p.b0, p.b2 || 0);
+    const la = typeof LMA !== 'undefined' ? LMA : 0, lb = typeof LMB !== 'undefined' ? LMB : 0, pre = [], lm = [], rest = [], rd = [];
+    PRM.forEach((p, k) => { if (p.road) rd.push(p); else if (k < la) pre.push(p); else if (k < lb) lm.push(p); else if (!nr(p.x, p.z, sz(p))) rest.push(p); });
+    const room = Math.max(0, 256 - pre.length - lm.length - rd.length); if (rest.length > room) { rest.sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)); rest.length = room; }
+    PRM.length = 0; PRM.push(...pre, ...lm, ...rest, ...rd); if (typeof LMA !== 'undefined') { LMA = pre.length; LMB = pre.length + lm.length; }
+    if (typeof MESAS !== 'undefined') for (let k = MESAS.length - 1; k >= 0; k--) if (nr(MESAS[k].x, MESAS[k].z, MESAS[k].r * 1.5)) MESAS.splice(k, 1);
+    if (typeof ISL !== 'undefined') { const mineI = new Set(); for (const S of SG) if (S.isl) for (const I of S.isl) mineI.add(I[0] + ',' + I[1]); for (let k = ISL.length - 1; k >= 0; k--) if (!mineI.has(ISL[k][0] + ',' + ISL[k][1]) && nr(ISL[k][0], ISL[k][1], ISL[k][2] * 1.6)) ISL.splice(k, 1);
+      ISL.sort((a, b) => Math.hypot(a[0] - px, a[1] - pz) - Math.hypot(b[0] - px, b[1] - pz)); }
+    for (let k = CSYS.length - 1; k >= 0; k--) if (!CSYS[k].road && nr(CSYS[k].x, CSYS[k].z, CSYS[k].R)) CSYS.splice(k, 1);
+    if (typeof GROT !== 'undefined' && typeof CAVES !== 'undefined') for (let k = GROT.length - 1; k >= 0; k--) { const g = GROT[k], gx = g.x != null ? g.x : g.mx, gz = g.z != null ? g.z : g.mz; if (gx != null && nr(gx, gz, 40)) { GROT.splice(k, 1); CAVES.splice(k, 1); } }
+    CSYS.sort((a, b) => (b.road ? 1 : 0) - (a.road ? 1 : 0)); while (CSYS.length > 8) CSYS.pop(); { let n = 0; for (let k = 0; k < CSYS.length; k++) { n += CSYS[k].segs.length; if (n > 96) { CSYS.length = k; break; } } } }
+
+  function cen(s) { const S = segS(s); // the racing line: through the cave galleries, down the canyon's centre, else over the road at swim height
+    if (S.kind === 2) { const C = S.cave, R = C.route; if (s >= R[0][3] && s <= R[R.length - 1][3]) { let i = 0; while (i < R.length - 2 && R[i + 1][3] < s) i++; const t = clp((s - R[i][3]) / Math.max(R[i + 1][3] - R[i][3], 1e-6), 0, 1); return { x: R[i][0] + (R[i + 1][0] - R[i][0]) * t, y: R[i][1] + (R[i + 1][1] - R[i][1]) * t, z: R[i][2] + (R[i + 1][2] - R[i][2]) * t }; }
+      if (s > C.sIn - 90 && s < C.sIn) { const w = W(s, 0); return { x: w[0], y: -16, z: w[1] }; } }
+    if (S.kind === 1 && s > S.s0 + 20 && s < S.s1 - 20) { const w = W(s, mvC(S, s)); return { x: w[0], y: FL + 6, z: w[1] }; }
+    const w = W(s, 0); return { x: w[0], y: clp(fl(w[0], w[1]) + 9, -40, -12), z: w[1] }; }
+
+  return {
+    reset(seed) { SEED = (seed >>> 0) || 1; CPS = []; SG = []; ND = []; for (let k = -10; k <= 0; k++) ND.push({ x: 0, z: k * SPC, s: k * SPC }); GJ = 1; GT = 0; GP = [0, 0]; GQ = null; GD = 0; CX = CZ = 0; FL = -36; SD = 47.5; syncD(); },
+    build, post,
+    seg(x, z) { const q = near(x, z), S = segS(q.s); return { beat: S.beat, biome: S.biome, zone: S.zone, nExp: S.nExp, s: q.s, d: q.d, dir: q.dir, i: S.i, u: q.u, Rt: S.Rt }; },
+    spots(ci, cj) { syncD(); const x0 = ci * CW, z0 = cj * CW, o = []; for (const S of segsZ(z0 - 700, z0 + CW + 700)) for (const it of spotsOf(S)) if (it.ax >= x0 && it.ax < x0 + CW && it.az >= z0 && it.az < z0 + CW) o.push(it); return o; },
+    ahead(x, z, dist) { return cen(near(x, z).s + dist); },
+    gmap(g) { g.road = table(CX, CZ); },
+    rtExp, nExp, tunR, plateauMin, topMin, height: (x, z) => colR(x, z).h, col: colR, near, segI, segS, pieces, spotsOf, table, W, cen,
+    spk: SPK, PMIN, ROOF, PT, get nodes() { return ND; }, get segs() { return SG; },
+  };
+})();

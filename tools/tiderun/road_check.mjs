@@ -1,0 +1,122 @@
+// Tide Road headless check (pure Node, no GPU): generates the road for seeds 1..20, checks every envelope rule on the zone 1-4 caves numerically,
+// flies the swimmer model (ls.js step(): Sailfin at the zone's nExp) along every cave gallery and side loop and through full-lock U-turns in every chamber,
+// and checks the beat content (rest beats clear, spire/pillar gaps, canyon width, hazards by zone, rings and shoals), capacities and the renderer table.
+//   node tools/tiderun/road_check.mjs [--seeds 20] [--verbose]
+// Wall clearance uses the renderer's caveD (capsules / anisotropic ellipsoids) including its ±1.31 m wall noise; rock above is the road's terrain mirror (topMin).
+import { loadRoad, capD, wallNoise, spikeD, fly, uTurn, sailV, clamp, fbm } from './road_lib.mjs';
+const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i < 0 ? d : process.argv[i + 1]; };
+const NSEED = +arg('seeds', 20), VERB = process.argv.includes('--verbose'), deg = r => r * 180 / Math.PI, TAN28 = Math.tan(28 * Math.PI / 180);
+const ctx = loadRoad(), R = ctx.ROAD;
+
+// circumradius of three points in xz
+const circR = (a, b, c) => { const A = Math.hypot(b[0] - c[0], b[2] - c[2]), B = Math.hypot(a[0] - c[0], a[2] - c[2]), C = Math.hypot(a[0] - b[0], a[2] - b[2]), k = Math.abs((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])) / 2; return k < 1e-9 ? Infinity : A * B * C / (4 * k); };
+
+function caveCheck(S) {
+  const C = S.cave, rt = S.Rt, segs = C.segs, k = C.kinds, env = { tun: R.tunR(rt), bend: rt + 4, chR: rt + 5, chV: 10 }, f = {}, fail = (n, v) => { (f[n] = f[n] || []).push(v); };
+  const tc = new Map(), top = (x, z) => { const key = Math.round(x * 2) + ',' + Math.round(z * 2); let v = tc.get(key); if (v == null) { v = R.plateauMin(x, z); tc.set(key, v); } return v; };
+  // 1 tunnel radius, 4 slope, 5 y-range
+  let rmin = 99, smax = 0, ylo = 99, yhi = -99;
+  segs.forEach((q, i) => { if (q[3] < 0) { ylo = Math.min(ylo, q[1] + q[7]); yhi = Math.max(yhi, q[1] - q[7]); return; } rmin = Math.min(rmin, q[3], q[7]); const sl = Math.abs(q[5] - q[1]) / Math.max(Math.hypot(q[4] - q[0], q[6] - q[2]), 1e-6); smax = Math.max(smax, sl);
+    ylo = Math.min(ylo, q[1] - q[3], q[5] - q[7]); if (k[i] !== 'm') yhi = Math.max(yhi, q[1] + q[3], q[5] + q[7]); });
+  if (rmin < env.tun - 1e-9) fail('tunnel', rmin); if (smax > TAN28 + 1e-9) fail('slope', deg(Math.atan(smax))); if (ylo < -58) fail('yLo', ylo); if (yhi > -10) fail('yHi', yhi);
+  // 2 bends: (a) horizontal circumradius along the galleries, (b) joint radius min(La,Lb)/2/tan(θ/2) between consecutive tunnel capsules (3D, as verifier B measures it)
+  let bh = Infinity, bj = Infinity; for (const rt0 of [C.route, C.loop]) for (let i = 1; i + 1 < rt0.length; i++) { const a = rt0[i - 1], b = rt0[i], c = rt0[i + 1]; if (Math.hypot(b[0] - a[0], b[2] - a[2]) < 1 || Math.hypot(c[0] - b[0], c[2] - b[2]) < 1) continue; bh = Math.min(bh, circR(a, b, c)); }
+  for (let a = 0; a < segs.length; a++) for (let b = 0; b < segs.length; b++) { const A = segs[a], B = segs[b]; if (a === b || A[3] < 0 || B[3] < 0 || Math.hypot(A[4] - B[0], A[5] - B[1], A[6] - B[2]) > 1) continue;
+    const d1 = [A[4] - A[0], A[5] - A[1], A[6] - A[2]], d2 = [B[4] - B[0], B[5] - B[1], B[6] - B[2]], l1 = Math.hypot(...d1), l2 = Math.hypot(...d2), th = Math.acos(clamp((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / l1 / l2, -1, 1)); if (th > .02) bj = Math.min(bj, Math.min(l1, l2) / 2 / Math.tan(th / 2)); }
+  if (bh < env.bend) fail('bendH', bh); if (bj < env.bend) fail('bendJ', bj);
+  // 3 chambers: R ≥ Rt+5, V ≥ 10, and sideways clearance after the ellipsoid's V/R scaling: R ≥ Rt + 2.8·R/V + 1 (verifier B); one turnaround (m 2) at least
+  let chMin = Infinity; for (const c of C.uturn) { chMin = Math.min(chMin, c.R - rt); if (c.R < env.chR) fail('chamberR', c.R); if (c.V < env.chV) fail('chamberV', c.V); if (c.R < rt + 2.8 * c.R / c.V + 1) fail('chamberVR', c.V / c.R); }
+  if (!C.uturn.some(c => c.m === 2)) fail('noTurn', 1);
+  // 6 roof: points over the upper half of every non-mouth capsule (and the mouth capsules where the plateau is full) keep ≥ 4 m of rock under the plateau's guaranteed top
+  let roof = Infinity; segs.forEach((q, i) => { if (k[i] === 'm') return; const ell = q[3] < 0, L = Math.hypot(q[4] - q[0], q[5] - q[1], q[6] - q[2]), n = Math.max(2, Math.ceil(L / 2));
+    for (let j = 0; j <= n; j++) { const t = j / n, cx = q[0] + (q[4] - q[0]) * t, cy = q[1] + (q[5] - q[1]) * t, cz = q[2] + (q[6] - q[2]) * t, rh = ell ? -q[3] : q[3] + (q[7] - q[3]) * t, rv = ell ? -q[7] : rh;
+      for (let a = 0; a < 12; a++) for (const e of [0, .35, .7, 1]) { const ang = a / 12 * 2 * Math.PI, ch = Math.sqrt(1 - e * e), x = cx + Math.cos(ang) * rh * ch, z = cz + Math.sin(ang) * rh * ch, y = cy + rv * e;
+        const c = R.col(x, z); if (c.sky) continue; roof = Math.min(roof, top(x, z) - y); } } });
+  if (roof < 4) fail('roof', roof);
+  // flights: the approach at notch height, down the 'm' ramp, the whole gallery, out of the far notch; then the side loop
+  const nz = (x, y, z) => { const c = capD(segs, x, y, z)[0]; return c > 8 ? 1e3 : c + wallNoise(x, y, z); }, clr = (x, y, z) => Math.min(Math.max(y - top(x, z), -nz(x, y, z)), y + 63.5);
+  const v = sailV(S.nExp), W = (s, y) => { const w = R.W(s, 0); return [w[0], y, w[1]]; }, rt0 = C.route;
+  const main = [W(C.sIn - 70, -16), W(C.sIn - 22, -16), ...rt0.slice(1, -1).map(p => p.slice(0, 3)), W(C.sOut + 22, -16), W(C.sOut + 70, -16)];
+  const fm = fly(main, v, rt, clr, (x, y, z) => spikeD(segs, x, y, z, R.spk)); let fl = fm.minC, spk = fm.minX, done = fm.done;
+  if (C.loop.length) { const L = C.loop.map(p => p.slice(0, 3)); const fL = fly(L, v, rt, clr, (x, y, z) => spikeD(segs, x, y, z, R.spk)); fl = Math.min(fl, fL.minC); spk = Math.min(spk, fL.minX); done = done && fL.done; }
+  if (!done) fail('flightIncomplete', 1); if (fl < 1.5) fail('flight', fl);
+  // U-turns: full lock from straight flight, best line; zone 2+ also at the Dash's Rt 24
+  let ut = Infinity, ud = Infinity; for (const c of C.uturn) { ut = Math.min(ut, uTurn(c, v, rt, clr).minC); if (S.zone > 1) ud = Math.min(ud, uTurn(c, 27, 24, clr).minC); }
+  if (ut < 1.5) fail('uturn', ut);
+  return { f, n: segs.length, rmin, tun: env.tun, slope: deg(Math.atan(smax)), ylo, yhi, bh, bj, bend: env.bend, chMin, roof, fl, spk, ut, ud, len: C.sOut - C.sIn };
+}
+
+// beat content: rest beats clear, gaps, canyon width and pillar gaps, fish clearance, hazards by zone, rings/shoals/whale markers
+const HMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, nipper: 3, rockfall: 3, sandfall: 3 };
+function contentCheck(nSeg) {
+  const f = {}, fail = (n, v) => { (f[n] = f[n] || []).push(v); }; let restClr = Infinity, gap = Infinity, cw = Infinity, pg = Infinity, cmR = Infinity, fishC = Infinity, roadR = Infinity, hazRest = Infinity;
+  const SG = []; for (let i = 0; i < nSeg; i++) SG.push(R.segI(i));
+  for (const S of SG) { const pc = R.pieces(S), sp = R.spotsOf(S), b = S.beat;
+    if (b === 'rest' || b === 'rest2') { for (let s = Math.max(S.s0, 0); s <= S.s1; s += 10) { const w = R.W(s, 0); for (let j = Math.max(0, S.i - 1); j <= Math.min(nSeg - 1, S.i + 1); j++) { for (const p of R.pieces(SG[j])) restClr = Math.min(restClr, Math.hypot(p.x - w[0], p.z - w[1]) - p.rad);
+          if (SG[j].isl) for (const I of SG[j].isl) restClr = Math.min(restClr, Math.hypot(I[0] - w[0], I[1] - w[1]) - .65 * I[2]); for (const h of R.spotsOf(SG[j])) if (h.k === 'haz') hazRest = Math.min(hazRest, Math.hypot(h.x - w[0], h.z - w[1])); } }
+      if (!sp.some(q => q.k === 'ring' && q.m === 1)) fail('restRing', S.i); if (S.i > 0 && !sp.some(q => q.k === 'whale')) fail('whale', S.i); }
+    if (b === 'build' && !sp.some(q => q.k === 'fish' && q.gold)) fail('shoal', S.i);
+    if (b === 'peakA' && !sp.some(q => q.k === 'ring' && q.m === 2)) fail('exitGold', S.i);
+    if (S.cave) { if (!sp.some(q => q.k === 'ring' && q.m === 2 && q.cave)) fail('caveGold', S.i); if (S.zone > 1 && !sp.some(q => q.k === 'ring' && q.m === 4)) fail('caveX4', S.i); }
+    for (const q of sp) if (q.k === 'haz' && HMIN[q.type] > S.zone) fail('hazZone', q.type + '@z' + S.zone);
+    if (S.zone === 1) for (const q of sp) if (q.k === 'haz' && !['current', 'jelly'].includes(q.type)) fail('hazZ1', q.type);
+    // gaps between hard objects near the road: ≥ 2·Rt_exp (surface to surface; arches are fly-through gates and only spaced along the road)
+    const hard = pc.filter(p => p.k !== 4 && Math.abs(p.u) < 60); for (let a = 0; a < hard.length; a++) for (let c = a + 1; c < hard.length; c++) { const g = (Math.hypot(hard[a].x - hard[c].x, hard[a].z - hard[c].z) - hard[a].rad - hard[c].rad) / (2 * S.Rt); gap = Math.min(gap, g); }
+    const ar = pc.filter(p => p.k === 4).sort((a, c) => a.s - c.s); for (let a = 1; a < ar.length; a++) gap = Math.min(gap, (ar[a].s - ar[a - 1].s - ar[a].rad * 0 - 2 * 2.2) / (2 * S.Rt));
+    if (S.biome === 'canyon') { cw = Math.min(cw, (2 * S.W) / (2 * S.Rt + 8)); for (const p of pc) if (p.k === 5) { const off = Math.abs(p.u - S.A * (22 * Math.sin(p.s * .011) + 9 * Math.sin(p.s * .029 + 1.3))); pg = Math.min(pg, (S.W + off - p.rad) / (2 * S.Rt)); }
+      const pts = []; for (let s = S.s0 + 20; s < S.s1 - 20; s += 15) { const w = R.W(s, S.A * (22 * Math.sin(s * .011) + 9 * Math.sin(s * .029 + 1.3))); pts.push([w[0], 0, w[1]]); } for (let i = 2; i + 2 < pts.length; i++) cmR = Math.min(cmR, circR(pts[i - 2], pts[i], pts[i + 2]) / S.Rt); }
+    for (const q of sp) if (q.k === 'fish' && !q.cave && pc.length) for (const p of q.pts) { for (const h of pc) { const dx = p[0] - h.x, dz = p[2] - h.z; if (Math.abs(dx) > 30 || Math.abs(dz) > 30) continue; let e;
+          if (h.k === 5) { const by = h.b0 + 64, py = p[1] + 64, t = clamp((dx * h.b2 + py * by) / (h.b2 * h.b2 + by * by), 0, 1); e = Math.hypot(dx - h.b2 * t, py - by * t, dz) - h.b1; }
+          else if (h.k === 4) { const c = Math.cos(h.yaw), s = Math.sin(h.yaw), lx = dx * c - dz * s, lz = dx * s + dz * c; e = Math.hypot(Math.hypot(lx, p[1] - h.y) - h.b0, lz) - h.b1; }
+          else { const c = Math.cos(h.yaw), s = Math.sin(h.yaw), lx = dx * c - dz * s, lz = dx * s + dz * c, ly = p[1] - h.y; e = (Math.hypot(lx / h.b0, ly * (ly < 0 ? .55 : 1) / h.b1, lz / h.b2) - 1) * Math.min(h.b0, h.b1, h.b2); }
+          fishC = Math.min(fishC, e); } } }
+  const N = R.nodes; for (let i = 12; i + 1 < N.length && N[i].s < SG[nSeg - 1].s1; i++) roadR = Math.min(roadR, circR([N[i - 1].x, 0, N[i - 1].z], [N[i].x, 0, N[i].z], [N[i + 1].x, 0, N[i + 1].z]));
+  if (restClr < 60) fail('restHard', restClr); if (hazRest < 60) fail('restHaz', hazRest); if (gap < 1) fail('gap', gap); if (cw < 1) fail('canyonWidth', cw); if (pg < 1) fail('pillarGap', pg); if (fishC < 3) fail('fishClear', fishC);
+  return { f, restClr, hazRest, gap, cw, pg, cmR, fishC, roadR };
+}
+
+// capacity and the renderer table: walk build() along the road; the table must reproduce the terrain mirror wherever chunks can be built
+function tableColG(T, x, z, FL, SD, isl) { // a line-by-line port of colG()'s road branch reading the Float32Array table (no landmarks, X4 off)
+  const n = T[0], ns = T[1], sst = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, mix = (a, b, t) => a * (1 - t) + b * t; let bd = 1e9, bs = 0, bu = 0;
+  for (let i = 0; i < n - 1; i++) { const o = 4 + i * 4, ax = T[o], az = T[o + 1], bx = T[o + 4], bz = T[o + 5], tax = Math.sin(T[o + 3]), taz = Math.cos(T[o + 3]), tbx = Math.sin(T[o + 7]), tbz = Math.cos(T[o + 7]), da = (x - ax) * tax + (z - az) * taz, db = (x - bx) * tbx + (z - bz) * tbz;
+    if (!(da >= 0 && db <= 0)) continue; const t = da / Math.max(da - db, 1e-6), px = mix(ax, bx, t), pz = mix(az, bz, t); let Tx = mix(tax, tbx, t), Tz = mix(taz, tbz, t); const l = Math.hypot(Tx, Tz), u = (Tz * (x - px) - Tx * (z - pz)) / l;
+    if (Math.abs(u) < bd) { bd = Math.abs(u); bs = mix(T[o + 2], T[o + 6], t); bu = u; } }
+  if (bd >= 1e8) { bd = Math.hypot(x - T[4], z - T[5]); bs = T[6]; bu = bd; }
+  const wr = 1 - sst(100, 160, bd), a2 = [0, 0, 0, 0], a3 = [0, 0, 0, 0], cp = [0, 0, 0, 0]; let ws = 0, cw = 0, RP = [0, 0, 0];
+  for (let k = 0; k < ns; k++) { const o = 4 + 64 * 4 + k * 16, w = sst(T[o] - 30, T[o] + 30, bs) * (1 - sst(T[o + 1] - 30, T[o + 1] + 30, bs)); if (w <= 0) continue; ws += w; for (let j = 0; j < 4; j++) { a2[j] += w * T[o + 4 + j]; a3[j] += w * T[o + 8 + j]; }
+    if (T[o + 2] === 1) { cw += w; for (let j = 0; j < 4; j++) cp[j] += w * T[o + 12 + j]; } if (T[o + 2] === 2) { const wp = sst(T[o + 13] - 25, T[o + 13], bs) * (1 - sst(T[o + 14], T[o + 14] + 25, bs)) * (1 - sst(T[o + 15] - 25, T[o + 15], bd)); if (wp > RP[0]) RP = [wp, T[o + 3], T[o + 12]]; } }
+  const N2 = [.8, 0, 4, 0], N3 = [.82, .8, 0, .9], P2 = N2.map((v, j) => mix(v, a2[j] + (1 - ws) * v, wr)), P3 = N3.map((v, j) => mix(v, a3[j] + (1 - ws) * v, wr));
+  let h = FL + 9 * P2[0] * fbm(x * .0035, z * .0035, SD, 4) + 3.5 * P3[1] * fbm(x * .013, z * .013, SD + 3, 3) + P3[2]; let cn = 1 - Math.abs(fbm(x * .0028, z * .0028, SD + 7, 3) * 2); h -= P2[1] * sst(P3[0], .96, cn);
+  if (cw > 0) { const rc = cw * wr, Wc = cp[1] / cw, Ac = cp[2] / cw, rise = cp[3] / cw, mv = Ac * (22 * Math.sin(bs * .011) + 9 * Math.sin(bs * .029 + 1.3)), wl = sst(Wc, Wc + 22, Math.abs(bu - mv)); const fl = FL - 2 + 2.5 * fbm(x * .02, z * .02, SD + 5, 2), tp = Math.max(h, FL + rise + 3 * fbm(x * .011, z * .011, SD + 83, 2)); h = mix(h, mix(fl, tp, wl), rc); }
+  const rd = 1 - Math.abs(fbm(x * .0024, z * .0024, SD + 11, 3) * 2); h += P2[2] * sst(.85, .98, rd) * (.6 + .4 * fbm(x * .02, z * .02, SD, 2));
+  if (P2[3] > 0) { const hh = (h - FL) / 6, th = FL + (Math.floor(hh) + sst(.3, .7, hh - Math.floor(hh))) * 6; h = mix(h, th, P2[3]); }
+  if (RP[0] > 0) { let pt = RP[1] + 1.5 * fbm(x * .02, z * .02, SD + 71, 3); if (RP[2] > 0) pt = mix(pt, -24, 1 - sst(7, 12, Math.hypot(bs - RP[2], bu))); h = mix(h, pt, RP[0]); }
+  for (const I of isl) { const r = Math.hypot(x - I[0], z - I[1]); if (r >= I[2] * 1.6) continue; const w = fbm(x * .006, z * .006, SD + 61, 3), t = clamp(1 - r / (I[2] * (1 + .5 * w)), 0, 1), rid = 1 - Math.abs(fbm(x * .017, z * .017, SD + 67, 3) * 2); h = Math.max(h, Math.min(h, FL) + (-15 - Math.min(h, FL)) * sst(0, .55, t) + (I[3] + 15) * sst(.5, .6, t) + 16 * t * (1 - t) * (rid - .45)); }
+  return h; }
+function capCheck(km) { let sys = 0, seg = 0, caves = 0, prm = 0, tab = 0, nn = 0, nsg = 0, slope = 0; const f = {};
+  for (let s = 0; s <= km * 1000; s += 300) { const p = R.ahead(0, 0, s); ctx.clear(); R.build(p.x, p.z); sys = Math.max(sys, ctx.CSYS.length); seg = Math.max(seg, ctx.CSYS.reduce((a, C) => a + C.segs.length, 0)); caves = Math.max(caves, ctx.CSYS.filter(C => C.road).length); prm = Math.max(prm, ctx.PRM.length);
+    const g = {}; R.gmap(g); const T = g.road; nn = Math.max(nn, T[0]); nsg = Math.max(nsg, T[1]); const cx = (Math.floor(p.x / 600) + .5) * 600, cz = (Math.floor(p.z / 600) + .5) * 600, isl = ctx.ISL.slice(0, 4);
+    for (let k = 0; k < 24; k++) { const a = k * 2.4, d = 750 * Math.sqrt((k + .5) / 24), q = R.seg(cx + Math.cos(a) * d, cz + Math.sin(a) * d), w = R.W(q.s + (k % 5 - 2) * 20, (k % 7 - 3) * 40), x = w[0], z = w[1]; if (Math.abs(x - cx) > 750 || Math.abs(z - cz) > 750) continue;  // chunks are built within ~450 m of a swimmer who is inside the centre cell
+      const c = R.col(x, z); if (ctx.ISL.slice(4).some(I => Math.hypot(I[0] - x, I[1] - z) < I[2] * 1.7)) continue; const dd = Math.abs(tableColG(T, x, z, -36, 47.5, isl) - c.h); if (VERB && dd > .01) console.log('table mismatch', x.toFixed(0), z.toFixed(0), 's', c.s.toFixed(0), 'd', c.d.toFixed(0), 'dh', dd.toFixed(2), 'nodes', T[0], 'segs', T[1], 'isl', ctx.ISL.length); tab = Math.max(tab, dd);
+      if (!R.segs.some(S => S.isl && S.isl.some(I => Math.hypot(I[0] - x, I[1] - z) < I[2] * 1.5))) for (let j = 0; j < 6; j++) { const a2 = j * 1.05, x2 = x + Math.cos(a2) * .25, z2 = z + Math.sin(a2) * .25; slope = Math.max(slope, Math.abs(R.col(x2, z2).h - c.h) / .25); } } }  // steps in the terrain would show up as huge slopes
+  if (sys > 8) f.systems = [sys]; if (seg > 96) f.segments = [seg]; if (caves > 2) f.caves = [caves]; if (prm > 256) f.prims = [prm]; if (tab > .01) f.table = [tab]; if (slope > 4) f.slope = [slope]; return { f, sys, seg, caves, prm, tab, nn, nsg, slope }; }
+
+// ---------------------------------------------------------------- run
+const rows = [], crow = [], cap = []; let allPass = true; const t0 = Date.now();
+for (let seed = 1; seed <= NSEED; seed++) { R.reset(seed);
+  for (let z = 1; z <= 4; z++) { const S = R.segI(5 * (z - 1) + 4), r = caveCheck(S); r.seed = seed; r.zone = z; r.Rt = S.Rt; r.nExp = S.nExp; rows.push(r); if (Object.keys(r.f).length) allPass = false; }
+  const c = contentCheck(20); c.seed = seed; crow.push(c); if (Object.keys(c.f).length) allPass = false;
+  const k = capCheck(seed <= 5 ? 10 : 4); k.seed = seed; cap.push(k); if (Object.keys(k.f).length) allPass = false; }
+const fx = (v, d = 1) => v === Infinity ? '  inf' : v.toFixed(d).padStart(5), F = o => Object.keys(o.f).length ? 'FAIL ' + Object.entries(o.f).map(([k, v]) => k + '(' + (typeof v[0] === 'number' ? v[0].toFixed(2) : v[0]) + ')').join(' ') : 'pass';
+console.log(`Tide Road check: ${NSEED} seeds × zones 1-4, Sailfin at nExp 12/20/28/36 (Rt ${[12, 20, 28, 36].map(n => R.rtExp(n).toFixed(1)).join('/')} m); ${((Date.now() - t0) / 1000).toFixed(0)} s\n`);
+console.log('caves: per zone, worst over all seeds (requirement in brackets)');
+console.log('zone  Rt   segs  tunnel r [min]   bend H / joint [Rt+4]  chamber R−Rt [≥5]  slope° [≤28]  y lo / hi [−58,−10]  roof m [≥4]  flight clr [≥1.5]  U-turn clr [≥1.5]  U@Rt24  spikes  len m  result');
+for (let z = 1; z <= 4; z++) { const Z = rows.filter(r => r.zone === z), mn = k => Math.min(...Z.map(r => r[k])), mx = k => Math.max(...Z.map(r => r[k])), np = Z.filter(r => !Object.keys(r.f).length).length;
+  console.log(`  ${z}  ${Z[0].Rt.toFixed(1).padStart(4)}  ${String(mx('n')).padStart(3)}   ${fx(mn('rmin'))} [${Z[0].tun.toFixed(1)}]     ${fx(mn('bh'))} / ${fx(mn('bj'))} [${Z[0].bend.toFixed(1)}]     ${fx(mn('chMin'))}            ${fx(mx('slope'))}        ${fx(mn('ylo'))} / ${fx(mx('yhi'))}        ${fx(mn('roof'))}        ${fx(mn('fl'), 2)}             ${fx(mn('ut'), 2)}          ${z > 1 ? fx(mn('ud'), 2) : '    -'}   ${fx(mn('spk'), 1)}  ${fx(mx('len'), 0)}   ${np}/${Z.length} pass`); }
+if (VERB) for (const r of rows) console.log(`  seed ${String(r.seed).padStart(2)} z${r.zone}: ${F(r)}  flight ${r.fl.toFixed(2)} U ${r.ut.toFixed(2)} U24 ${r.zone > 1 ? r.ud.toFixed(2) : '-'} roof ${r.roof.toFixed(1)} bendJ ${r.bj.toFixed(1)}`);
+const cm = k => Math.min(...crow.map(r => r[k]));
+console.log(`\ncontent (segments 0-19 of every seed): rest beats clear of hard objects ${fx(cm('restClr'), 0)} m [≥60], of hazard sites ${fx(cm('hazRest'), 0)} m [≥60]; gaps/(2·Rt) ${fx(cm('gap'), 2)} [≥1]; canyon floor/(2Rt+8) ${fx(cm('cw'), 2)} [≥1];`);
+console.log(`  pillar-to-far-wall/(2Rt) ${fx(cm('pg'), 2)} [≥1]; canyon centreline radius/Rt ${fx(cm('cmR'), 1)}; fish clear of pieces ${fx(cm('fishC'), 1)} m [≥3]; road bend radius ${fx(cm('roadR'), 0)} m; ${crow.filter(r => !Object.keys(r.f).length).length}/${crow.length} seeds pass` + crow.filter(r => Object.keys(r.f).length).map(r => `\n  seed ${r.seed}: ${F(r)}`).join(''));
+const km = k => Math.max(...cap.map(r => r[k]));
+console.log(`capacity (build() every 300 m): systems ${km('sys')} [≤8], cave segments ${km('seg')} [≤96], road caves ${km('caves')} [≤2], road prims ${km('prm')} [≤256]; table nodes ${km('nn')}/64, beats ${km('nsg')}/20; table vs mirror max |Δh| ${km('tab').toExponential(1)} m; steepest terrain slope near the road (island cliffs aside) ${km('slope').toFixed(2)} [no steps]; ${cap.filter(r => !Object.keys(r.f).length).length}/${cap.length} pass` + cap.filter(r => Object.keys(r.f).length).map(r => `\n  seed ${r.seed}: ${F(r)}`).join(''));
+console.log(`\n${allPass ? 'PASS' : 'FAIL'}`); process.exit(allPass ? 0 : 1);
