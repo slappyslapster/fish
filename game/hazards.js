@@ -4,9 +4,10 @@
 // jellies; zone 2 adds urchins, geysers, murk; zone 3 adds sandfalls and the Dusk Front. Nothing within 60 m of a rest-beat road point.
 // Every type is one entry of TY (mk/step/fill/near); HAZ.enabled switches a type off at build time. The Shadow Wrasse is a disabled fallback (enabled.wrasse).
 var HAZ = (() => {
-  const L = [], UR = [], ST = [], PV = [0, 0, 0], VIS = 150, MAXI = 40, MAXST = 6, SEEN0 = {}, T2 = Math.PI * 2, TY = {},
+  const L = [], UR = [], ST = [], PV = [0, 0, 0], VIS = 150, MAXI = 96, MAXST = 6, SEEN0 = {}, T2 = Math.PI * 2, TY = {},
     TN = { ink: 'murk', rockfall: 'sandfall', front: 'dusk' }, ZMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, sandfall: 3, dusk: 3, wrasse: 3 },
     cl = (v, a, b) => v < a ? a : v > b ? b : v, wr = a => ((a + Math.PI) % T2 + T2) % T2 - Math.PI;
+  const RMIN = { jelly: 0, current: 0, edge: 0, urchin: 2, sandfall: 4 }, RIGN = { geyser: 1, murk: 1, dusk: 1, wrasse: 1, shelf: 1 }, SPENT = new Set(), isRush = () => typeof D !== 'undefined' && !!D && !!D.rush;
   let O = null, hs = 1, nid = 0, lm = 1, LT = 0, SB = 0, nbu = 0, nbT = 0, own = null, PUT = null, PN = 0, PM = 0;
   // seeded per site, so a hazard looks the same every time its cell streams back in (and the game's own rnd() sequence is never touched)
   const hseed = (x, z, k) => { let h = (Math.round(x * 4) * 73856093) ^ (Math.round(z * 4) * 19349663) ^ (k * 83492791); h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); hs = (h ^ (h >>> 16)) | 0 || 1; },
@@ -30,24 +31,51 @@ var HAZ = (() => {
   // ------------------------------------------------------------------ jelly bloom: drifting jelly walls across the road; thread the gaps
   // A wall = columns of stacked jellies across the road, spaced 2·Rt + 4 (Sailfin envelope at the zone's design tail), sliding sideways and back.
   // The jellies are ordinary JEL entries (harmful in runs through hardDist's jelly term), tagged hz so free jellies are never touched.
-  const jins = (h, j) => { if (JEL[j.ji] === j) return; const i = JEL.indexOf(j); if (i >= 0) { j.ji = i; return; }
-      if (JEL.length < MAXJ) { j.ji = JEL.length; JEL.push(j); return; } let b = -1, bd = 220 * 220;  // full: take the slot of the farthest free jelly over 220 m away
+  const jins = (h, j, f) => { if (JEL[j.ji] === j) return; const i = JEL.indexOf(j); if (i >= 0) { j.ji = i; return; }
+      if (JEL.length < MAXJ) { j.ji = JEL.length; JEL.push(j); return; } let b = -1, bd = f ? -1 : 220 * 220;  // full: take the slot of the farthest free jelly over 220 m away (rush curtains: any free jelly)
       for (let k = 0; k < JEL.length; k++) { const q = JEL[k]; if (q.hz) continue; const d = (q.x - G.x) * (q.x - G.x) + (q.z - G.z) * (q.z - G.z); if (d > bd) { bd = d; b = k; } } if (b >= 0) { JEL[b] = j; j.ji = b; } else j.ji = -1; },
     jrem = j => { const i = JEL[j.ji] === j ? j.ji : JEL.indexOf(j); if (i < 0) return; const q = JEL.pop(); if (i < JEL.length) { JEL[i] = q; if (q.hz) q.ji = i; } };
   TY.jelly = {
-    mk(h, s) { const vS = 17 + .25 * Math.min(h.nE, 40), Rt = rtOf(vS), z1 = h.zone <= 1, S = s.gap ? s.gap + 3 : 2 * Rt + (z1 ? 10 : 4), nc = z1 ? 3 : h.zone >= 4 ? 5 : 4, nr = h.zone >= 3 ? 3 : 2;
+    mk(h, s) { if (h.rush) return this.mkR(h, s); const vS = 17 + .25 * Math.min(h.nE, 40), Rt = rtOf(vS), z1 = h.zone <= 1, S = s.gap ? s.gap + 3 : 2 * Rt + (z1 ? 10 : 4), nc = z1 ? 3 : h.zone >= 4 ? 5 : 4, nr = h.zone >= 3 ? 3 : 2;
       h.S = S; h.nc = nc; h.A = S * .5; h.om = T2 / hrr(16, 22); h.p0 = hr() * T2; h.ux = h.dz; h.uz = -h.dx; const ext = (nc - 1) / 2 * S + h.A + 2; h.ext = ext; h.R = ext + 4;
       let gm = -1e9; for (let k = 0; k <= 8; k++) { const u = (k / 8 - .5) * 2 * ext; gm = Math.max(gm, gnd(h.x + h.ux * u, h.z + h.uz * u, h.cave)); }
       const yc = Math.max(gm + 10, Math.min(s.y != null ? s.y : gm + 12, -16)); h.J = [];
       for (let c = 0; c < nc; c++) for (let r = 0; r < nr; r++) h.J.push({ cx: h.x, cy: yc + (r - (nr - 1) / 2) * 5.5, cz: h.z, fy: 1, R: .5, ph: hr() * T2, w: hrr(.3, .6), h: 0, x: h.x, y: yc, z: h.z, r: 1.5, hz: 1, col: c, ji: -1 });
       h.sg = 0; h.rt2 = 0; this.pos(h, G.t); },
     pos(h, t) { const off = h.A * Math.sin(h.om * t + h.p0); for (let i = 0; i < h.J.length; i++) { const j = h.J[i], u = (j.col - (h.nc - 1) / 2) * h.S + off; j.cx = h.x + h.ux * u; j.cz = h.z + h.uz * u; } },
-    step(h, t, dt) { this.pos(h, t); h.rt2 -= dt; if (h.rt2 <= 0) { h.rt2 = .5; for (let i = 0; i < h.J.length; i++) jins(h, h.J[i]); }  // freeJellies() may have rebuilt JEL
+    step(h, t, dt) { if (h.rj) return this.stepR(h, t, dt); this.pos(h, t); h.rt2 -= dt; if (h.rt2 <= 0) { h.rt2 = .5; for (let i = 0; i < h.J.length; i++) jins(h, h.J[i]); }  // freeJellies() may have rebuilt JEL
       const px = G.x - h.x, pz = G.z - h.z, a = px * h.dx + pz * h.dz, u = px * h.ux + pz * h.uz, inz = Math.abs(a) < 30 && Math.abs(u) < h.ext + 10, sg = a < 0 ? -1 : 1;
       if (inz && h.in && h.sg && sg !== h.sg) h.ok = 1; h.sg = sg; enc(h, inz); },
-    fill(h, t) { for (let c = 0; c < h.nc; c++) { const j = h.J[c * (h.J.length / h.nc) + (h.J.length / h.nc) - 1]; put(j.x, j.y + 2.2, j.z, 1 + .25 * Math.sin(t * 3 + c), 0, 1, 0, 13); } },  // a violet beacon on each column
+    fill(h, t) { if (h.rj) { for (let i = 0; i < h.J.length; i++) { const j = h.J[i]; if (!h.on) put(j.cx, j.cy, j.cz, 1.1, 0, 1, 0, 13); else if (j.top) put(j.x, j.y + 2.2, j.z, .9 + .2 * Math.sin(t * 3 + i), 0, 1, 0, 13); } return; }  // rush: glints until its jellies are live
+      for (let c = 0; c < h.nc; c++) { const j = h.J[c * (h.J.length / h.nc) + (h.J.length / h.nc) - 1]; put(j.x, j.y + 2.2, j.z, 1 + .25 * Math.sin(t * 3 + c), 0, 1, 0, 13); } },  // a violet beacon on each column
     kill(h) { for (let i = 0; i < h.J.length; i++) jrem(h.J[i]); },
+    // Canyon Rush curtain: jellies across the canyon (up to 12, nearest the gap first) with the marked gap clear by >= gap.r + 1.5 m at every drift/bob
+    // position. No drift at tier 0-1; from tier 2 a slow sway along the curtain (<= 0.9 m/s, amplitude counted in the clearance). JEL slots are shared out
+    // by ralloc() (next curtains ahead first); a curtain over 40 m behind is culled for good.
+    mkR(h, s) { const g = s.gap || { x: h.x, y: s.y != null ? s.y : gnd(h.x, h.z, h.cave) + 10, z: h.z, r: 6 }, W = s.w || s.width || 40, ux = h.dz, uz = -h.dx, gu = (g.x - h.x) * ux + (g.z - h.z) * uz, fl = gnd(g.x, g.z, h.cave);
+      h.rj = 1; h.g = g; h.ux = ux; h.uz = uz; h.A = h.tier >= 2 ? 2.7 : 0; h.om = h.A ? .9 / h.A : 0; h.p0 = hr() * T2; h.on = 0; h.want = 0; h.sg = 0; h.R = W / 2 + 4; h.x = g.x; h.z = g.z; h.y = g.y; h.ext = W / 2;
+      const C = [], nc = 7, need = g.r + 1.5 + .3 + 1.5 + .5 + h.A;  // jelly body r 1.5, circle .5, sway A; tentacle 4 m, bob 1.2 vertically
+      for (let c = 0; c < nc; c++) for (let r = -1; r <= 1; r++) { const u = -W / 2 + (c + .5) * W / nc, cy = g.y + r * 6.5; if (cy < fl + 3 || cy > -9) continue; const du = u - gu, y0 = cy - 5.2, y1 = cy + 1.2, dy = g.y < y0 ? y0 - g.y : g.y > y1 ? g.y - y1 : 0, d = Math.hypot(du, dy); if (d < need) continue; C.push([d, u, cy, c]); }
+      C.sort((p, q) => p[0] - q[0]); h.J = []; const top = {};
+      for (let k = 0; k < C.length && h.J.length < 12; k++) { const [, u, cy, c] = C[k]; h.J.push({ cx: g.x + ux * (u - gu), cy, cz: g.z + uz * (u - gu), u0: u - gu, fy: 1, R: .5, ph: hr() * T2, w: hrr(.3, .6), h: 0, x: g.x + ux * (u - gu), y: cy, z: g.z + uz * (u - gu), r: 1.5, hz: 1, col: c, ji: -1 }); }
+      for (const j of h.J) if (!top[j.col] || top[j.col].cy < j.cy) top[j.col] = j; for (const k in top) top[k].top = 1; this.swayR(h, G.t); },
+    swayR(h, t) { const off = h.A ? h.A * Math.sin(h.om * t + h.p0) : 0; for (let i = 0; i < h.J.length; i++) { const j = h.J[i]; j.cx = h.g.x + h.ux * (j.u0 + off); j.cz = h.g.z + h.uz * (j.u0 + off); } },
+    stepR(h, t, dt) { if (h.d > VIS + 50) { enc(h, false); return; } this.swayR(h, t);
+      const px = G.x - h.g.x, pz = G.z - h.g.z, a = px * h.dx + pz * h.dz, inz = Math.abs(a) < 30 && Math.abs(px * h.ux + pz * h.uz) < h.ext + 10, sg = a < 0 ? -1 : 1;
+      if (inz && h.in && h.sg && sg !== h.sg) h.ok = 1; h.sg = sg; enc(h, inz); },
     hint: 'Jelly bloom: drifting jellies sting your tail. Thread the wide gaps between them.', cue: [520, 700, .6, .05, 'sine'] };
+  // rush JEL budget: every 0.1 s the next curtains ahead (then the nearest behind) get their jellies; the rest glint as a tell until slots free up
+  const RQ = []; let rT = 0, RPH = 0;
+  function ralloc() { RQ.length = 0; const AH = Math.max(80, 3 * Math.max(G.v || 0, 1));
+    for (let i = 0; i < L.length; i++) { const h = L[i]; if (!h.rj || h.dead) continue; const a = (G.x - h.g.x) * h.dx + (G.z - h.g.z) * h.dz; if (a > 40) { h.dead = 1; continue; } h.pri = a < 0 ? -a : 1e4 + a; h.want = 0; if (-a <= AH) RQ.push(h); }
+    RQ.sort((p, q) => p.pri - q.pri); let b = MAXJ; for (let i = 0; i < RQ.length; i++) { const h = RQ[i]; if (b >= h.J.length) { h.want = 1; b -= h.J.length; } }
+    for (let i = 0; i < L.length; i++) { const h = L[i]; if (h.rj && h.on && (!h.want || h.dead)) { for (let k = 0; k < h.J.length; k++) jrem(h.J[k]); h.on = 0; } }
+    for (let i = 0; i < RQ.length; i++) { const h = RQ[i]; if (!h.want) continue; for (let k = 0; k < h.J.length; k++) jins(h, h.J[k], 1); h.on = 1; } }
+  // bar danger edges (Canyon Rush, from ROAD): faint amber strips, no collision. Site: { type: 'edge', pts: [[x,y,z], ...] }
+  TY.edge = {
+    mk(h, s) { h.P = s.pts || s.p || []; let r = 0; for (const p of h.P) r = Math.max(r, Math.hypot(p[0] - h.x, p[2] - h.z)); h.R = r + 2; },
+    step() {}, near: () => false,
+    fill(h, t) { const P = h.P, n = Math.min(P.length, 24); for (let i = 0; i < n; i++) put(P[i][0], P[i][1], P[i][2], .45 + .08 * Math.sin(t * 2 + i), 0, 1, 0, 12); } };
 
   // ------------------------------------------------------------------ rip current: a capsule band of moving water. WITH it: free speed. ACROSS it: you drift
   const cw = (h, x, y, z) => { const px = x - h.x, pz = z - h.z, u = px * h.ax + pz * h.az; if (u > h.hl || u < -h.hl) return 0; const vx = px - h.ax * u, vz = pz - h.az * u, dy = (y - h.y) / .7, r = Math.sqrt(vx * vx + vz * vz + dy * dy) / h.rad;
@@ -114,24 +142,28 @@ var HAZ = (() => {
     hint: 'Vent geyser: when its base glows amber it is about to surge. It lifts you, and loose fish float up with you.', cue: [90, 130, 1, .05, 'sine'] };
 
   // ------------------------------------------------------------------ core
-  function mk(s, ty, key) { const sg = segAt(s.x, s.z), zone = s.zone || (sg && sg.zone) || (typeof RUN !== 'undefined' && RUN && RUN.zone) || 1;
-    if (zone < (ZMIN[ty] || 1)) return null; let dx = s.dx != null ? s.dx : s.nx != null ? s.nx : sg && sg.dir ? sg.dir[0] : 0, dz = s.dz != null ? s.dz : s.nz != null ? s.nz : sg && sg.dir ? sg.dir[1] : 1; const dl = Math.hypot(dx, dz) || 1;
-    const h = { t: ty, ot: s.type, key, id: nid = (nid + 1) % 900, x: s.x, y: s.y != null ? s.y : -20, z: s.z, zone, nE: s.nExp || (sg && sg.nExp) || 4 + 8 * zone, dx: dx / dl, dz: dz / dl, R: 10, d: 1e9, in: 0, ok: 0, c0: 0, lost: 0, rt: 0, seenT: -1, seenD: 0, told: 0 };
+  function mk(s, ty, key) { const sg = segAt(s.x, s.z), zone = s.zone || (sg && sg.zone) || (typeof RUN !== 'undefined' && RUN && RUN.zone) || 1, rush = !!(s.rush || isRush()),
+      tier = s.tier != null ? s.tier : sg && sg.tier != null ? sg.tier : (typeof RUN !== 'undefined' && RUN && RUN.tier) || 0;
+    if (rush ? tier < (RMIN[ty] || 0) : zone < (ZMIN[ty] || 1)) return null; let dx = s.dx != null ? s.dx : s.nx != null ? s.nx : sg && sg.dir ? sg.dir[0] : 0, dz = s.dz != null ? s.dz : s.nz != null ? s.nz : sg && sg.dir ? sg.dir[1] : 1; const dl = Math.hypot(dx, dz) || 1;
+    const h = { t: ty, ot: s.type, key, id: nid = (nid + 1) % 900, x: s.x, y: s.y != null ? s.y : -20, z: s.z, zone, nE: s.nExp || (sg && sg.nExp) || 4 + 8 * zone, dx: dx / dl, dz: dz / dl, R: 10, d: 1e9, in: 0, ok: 0, c0: 0, lost: 0, rt: 0, seenT: -1, seenD: 0, told: 0, rush, tier };
     h.cave = s.cave || (s.y != null && s.y < topY(s.x, s.z) - 4); hseed(s.x, s.z, ty.length * 31 + ty.charCodeAt(0)); TY[ty].mk(h, s);
-    if (restNear(h.x, h.z, Math.min(h.R, 40) + 60)) { if (TY[ty].kill) TY[ty].kill(h); return null; } return h; }
+    if (!rush && restNear(h.x, h.z, Math.min(h.R, 40) + 60)) { if (TY[ty].kill) TY[ty].kill(h); return null; } return h; }
   function kill(h) { if (TY[h.t].kill) TY[h.t].kill(h); }
   function build(sites) { for (let i = 0; i < L.length; i++) L[i].mk = TY[L[i].t].busy && TY[L[i].t].busy(L[i]) ? 1 : 0;  // a wrasse mid-encounter survives a rebuild
-    if (sites) for (const s of sites) { if (!s || !s.type) continue; const ty = s.type === 'nipper' ? (O.enabled.dusk ? 'dusk' : 'wrasse') : TN[s.type] || s.type; if (!TY[ty] || (O.enabled[ty] != null && !O.enabled[ty])) continue; const key = ty + ':' + Math.round(s.x) + ':' + Math.round(s.z);
+    const rs = isRush(); if (sites) for (const s0 of sites) { let s = s0; if (!s || !s.type) continue; if (s.x == null && (s.pts || s.p)) { const P = s.pts || s.p; let x = 0, z = 0; for (const p of P) { x += p[0]; z += p[2]; } s = Object.assign({}, s, { x: x / (P.length || 1), z: z / (P.length || 1) }); }
+      const ty = s.type === 'nipper' ? (O.enabled.dusk ? 'dusk' : 'wrasse') : TN[s.type] || s.type; if (!TY[ty] || (O.enabled[ty] != null && !O.enabled[ty]) || ((rs || s.rush) && RIGN[ty])) continue; const key = ty + ':' + Math.round(s.x) + ':' + Math.round(s.z); if (SPENT.has(key)) continue;
       let h = null; for (let i = 0; i < L.length; i++) if (L[i].key === key) { h = L[i]; break; } if (h) { h.mk = 1; continue; } if (L.length >= MAXI) continue; h = mk(s, ty, key); if (h) { h.mk = 1; L.push(h); } }
     for (let i = L.length - 1; i >= 0; i--) if (!L[i].mk) { kill(L[i]); L.splice(i, 1); }
     UR.length = 0; for (let i = 0; i < L.length; i++) { const h = L[i]; if (h.t === 'urchin') UR.push(h); if (h.J) for (const j of h.J) jins(h, j); if (TY[h.t].rebuilt) TY[h.t].rebuilt(h); } }
-  function reset() { for (let i = 0; i < L.length; i++) kill(L[i]); FR = null; DK = 0; BAND.on = 0; L.length = 0; UR.length = 0; ST.length = 0; PV[0] = PV[1] = PV[2] = 0; lm = 1; LT = 0; SB = 0; nbu = 0; nbT = 0; MW = 0;
+  function reset() { for (let i = 0; i < L.length; i++) kill(L[i]); SPENT.clear(); RQ.length = 0; rT = 0; RPH = 0; FR = null; DK = 0; BAND.on = 0; L.length = 0; UR.length = 0; ST.length = 0; PV[0] = PV[1] = PV[2] = 0; lm = 1; LT = 0; SB = 0; nbu = 0; nbT = 0; MW = 0;
     if (own) { const m = MNT[4]; m.on = 0; m.wr = 0; own = null; } }
   function step(dt) { const t = G.t; PV[0] = PV[1] = PV[2] = 0; MW = 0;
     if (nbu > 0 && (nbT -= dt) <= 0) { nbu--; nbT = 25; }  // nipBlock charges recharge one per 25 s, like the Shellback's shell
     for (let i = 0; i < L.length; i++) { const h = L[i], T = TY[h.t]; if (!T.track) h.d = Math.hypot(G.x - h.x, G.z - h.z) - h.R;
       if (h.d < 100 && T.hint) { if (!h.told) { h.told = 1; cue(h.d, ...T.cue); } if (!h.hn && (h.ht = (h.ht || 0) - dt) <= 0) { h.ht = .5; h.hn = first(h.t, T.hint); } }  // first sight: a soft tone each time; the hint once per player, retried while near
       T.step(h, t, dt); }
+    if ((rT -= dt) <= 0) { rT = .1; let any = 0; for (let i = 0; i < L.length; i++) if (L[i].rj) { any = 1; break; } if (any) { ralloc(); for (let i = L.length - 1; i >= 0; i--) if (L[i].dead) { kill(L[i]); SPENT.add(L[i].key); L.splice(i, 1); } } }
+    if (isRush()) RPH += dt * .4 * (G.v || 0);  // the river: streaks drift back past you at 40% of your speed (they move at 60% of it)
     if (LT > 0) { PV[1] += 13 * Math.sin(Math.PI * cl(1 - LT, 0, 1)); LT -= dt; }  // geyser lift: a smooth rise of ~8 m over 1 s
     if (SB > .01) { PV[0] += Math.sin(G.yaw) * 12 * SB; PV[2] += Math.cos(G.yaw) * 12 * SB; SB *= Math.exp(-dt * 1.2); }
     lm = 1 + Math.max(MW * (mod('inkSight', 0) ? 0 : 1), DK * (mod('nipBlock', 0) ? 0 : 1)) * cl((((typeof RUN !== 'undefined' && RUN) ? RUN.light : 99) - 3) / 5, 0, 1);  // ×2 deep in murk; never the thing that ends a run (fades out under 8 s)
@@ -139,6 +171,9 @@ var HAZ = (() => {
   function fill(p, max) { PUT = p; PN = 0; PM = Math.min(max | 0, 320); const t = G.t;
     for (let pass = 0; pass < 2; pass++) for (let i = 0; i < L.length && PN < PM; i++) { const h = L[i]; if (pass ? h.d < 60 || h.d > VIS : h.d >= 60) continue; const n0 = PN; TY[h.t].fill(h, t);
       if (PN > n0 && h.seenT < 0) { h.seenT = t; h.seenD = h.d; log('tell', h); } }
+    if (isRush()) { const sg = segAt(G.x, G.z), dx = sg && sg.dir ? sg.dir[0] : Math.sin(G.yaw), dz = sg && sg.dir ? sg.dir[1] : Math.cos(G.yaw), v6 = .6 * (G.v || 0);  // Canyon Rush: the river carrying you down-canyon
+      for (let k = 0; k < 32 && PN < PM; k++) { const al = ((((k * .618) % 1) * 90 - RPH) % 90 + 90) % 90 - 25, ac = (((k * .377) % 1) - .5) * 22, up = (((k * .71) % 1) - .5) * 12;
+        put(G.x + dx * al + dz * ac, Math.min(-8.5, G.y + up), G.z + dz * al - dx * ac, 1.6, dx * v6, 0, dz * v6, 14); } }
     for (let i = 0; i < ST.length && PN < PM; i++) { const s = ST[i]; put(s.x, s.y, s.z, .38, s.vx, s.vy, s.vz, 3); }  // stolen fish: drawn as loose fish (kind 3)
     return PN; }
   function near(x, z, r) { for (let i = 0; i < L.length; i++) { const h = L[i], T = TY[h.t]; if (T.near) { if (T.near(h, x, z, r)) return true; continue; } if (Math.hypot(h.x - x, h.z - z) < r + h.R) return true; } return false; }
@@ -200,7 +235,8 @@ var HAZ = (() => {
       this.loc(h, G.x, G.z); const u = LU, v = LV * h.cs, inC = p >= 2 && Math.abs(u) < h.hl && v > h.W / 2 - h.cov * h.W && v < h.W / 2 + 6 && G.y > h.fl - 2;
       h.e = cl(h.e + (inC ? dt : -dt) / .3, 0, 1); { const tg = h.e > 0 ? -Math.min(10 * h.e, Math.max(0, (G.y - topY(G.x, G.z) - 3) * 6)) : 0; h.pv = tg < h.pv ? Math.max(tg, h.pv - 10 * dt / .3) : tg; PV[1] += h.pv; }  // eased in over 0.3 s; never below topY + 3
       if (inC && h.pk !== h.ci) { h.pk = h.ci; log('hit', h, t - h.gt);
-        if (!mod('sandProof', 0)) { const k = scatter(Math.ceil(G.n * .3), -1, -h.cs * h.dz * 5, h.cs * h.dx * 5); if (k) { h.lost = 1; pop('SANDFALL  ' + k + ' fish scattered: catch them!', '#ffd9a0', 1); } tone(220, 90, .6, .1, 'triangle'); } }
+        if (h.rush) { if (typeof rushHit === 'function') rushHit('sandfall'); }  // Canyon Rush: one hit per pour (W1's shield rule)
+        else if (!mod('sandProof', 0)) { const k = scatter(Math.ceil(G.n * .3), -1, -h.cs * h.dz * 5, h.cs * h.dx * 5); if (k) { h.lost = 1; pop('SANDFALL  ' + k + ' fish scattered: catch them!', '#ffd9a0', 1); } tone(220, 90, .6, .1, 'triangle'); } }
       const inz = Math.abs(u) < h.hl + 15 && Math.abs(LV) < h.W / 2 + 8, sg = u < 0 ? -1 : 1; if (inz && h.in && h.sg && sg !== h.sg) h.ok = 1; h.sg = sg; enc(h, inz); },
     fill(h, t) { const p = this.ph(h, t), s2 = h.cs, W2 = h.W / 2;
       for (let q = 0; q < 4; q++) { const v = (q & 1 ? 1 : -1) * (W2 + 1), u = ((q >> 1) - .5) * h.hl; put(h.x + h.dx * u + h.dz * v, h.rim, h.z + h.dz * u - h.dx * v, .6, 0, 1, 0, 13); }  // rim markers, always lit

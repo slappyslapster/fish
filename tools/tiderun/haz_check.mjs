@@ -1,6 +1,7 @@
 // Pure-Node check of game/hazards.js (no GPU, no browser): loads the module with shims for the ls.js globals it uses, builds each hazard type,
 // flies a simplified swimmer (ls.js step/after collision + tail model) through and around it at zone 1-4 speeds, and asserts the Tide Run rules:
 // glowing tell >= 50 m and >= 2 s before contact, no direct light change, fish-only costs, MOD counters, zone/rest-beat gating, capacities, step cost.
+// Also Canyon Rush (D.rush): curtain gaps, tier gating, ignored types, JEL slot recycling at 30 m/s, tells at local speed, rushHit per pour.
 // Usage: node tools/tiderun/haz_check.mjs      (exit code 1 on any failure)
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -18,11 +19,11 @@ function addLoose(x, y, z, vx, vy, vz, m) { if (nL >= MAXL) return; LF.set([x, y
 function loseKeys(k) { for (let i = k; i < G.n; i++) TT[i] = 0; }
 function cut(k) { if (k >= G.n) return; for (let i = k; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], 0, 0, 0, 0); } ENV.cutN += G.n - k; G.n = k; G.cuts++; G.cutCd = .8; }
 const pop = t => ENV.pops.push(t), hint = t => { ENV.hints.push(t); return ENV.hintOk ? ENV.hintOk() : undefined; }, tone = () => ENV.tones++, SFX = { join() {} };
-var META = { run: {} }; const metaSave = () => {}; var RUNMETA = { onEvent(k, v) { ENV.events.push(v); } }; var ROAD = null;
+var META = { run: {} }; const metaSave = () => {}; var RUNMETA = { onEvent(k, v) { ENV.events.push(v); } }; var ROAD = null; const rushHit = k => ENV.rush.push(k);
 function swim() { return { base: ENV.base || 15, per: .25 }; }
 `;
 const POST = `
-return { cut, HAZ, G, RUN, MOD, JEL, PRM, MNT, TF, TT, TJ, LF, ENV, META, setRoad: r => { ROAD = r; }, get nL() { return nL; }, set nL(v) { nL = v; } };`;
+return { cut, D, HAZ, G, RUN, MOD, JEL, PRM, MNT, TF, TT, TJ, LF, ENV, META, setRoad: r => { ROAD = r; }, get nL() { return nL; }, set nL(v) { nL = v; } };`;
 const mkEnv = () => new Function(PRE + SRC + POST)();
 const ZMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, sandfall: 3, dusk: 3, wrasse: 3 }, nExp = z => 4 + 8 * z, vZ = z => 15 + .25 * nExp(z), DT = 1 / 60;
 const rows = []; let fails = 0;
@@ -190,7 +191,7 @@ for (const zone of [3, 4]) { // Shadow Wrasse: the disabled fallback, still chec
 // ---- 4. capacity + per-step cost: 40 mixed hazards around the swimmer, 40-fish tail, ~150 dist() calls per step (tail + warn + sweep)
 { const E = fresh(4), T = ['jelly', 'current', 'murk', 'urchin', 'geyser', 'dusk', 'sandfall'], S = [];
   for (let i = 0; i < 48; i++) { const a = i * 2.4, r = 60 + (i % 8) * 25; S.push(site(T[i % 7], 4, { x: Math.cos(a) * r, z: Math.sin(a) * r })); }
-  E.HAZ.build(S); check('instances <= 40', 4, E.HAZ.L.length <= 40, E.HAZ.L.length + ' instances from 48 sites'); check('JEL <= 40', 4, E.JEL.length <= 40, E.JEL.length + ' jellies');
+  E.HAZ.build(S); check('instances <= 96', 4, E.HAZ.L.length <= 96, E.HAZ.L.length + ' instances from 48 sites'); check('JEL <= 40', 4, E.JEL.length <= 40, E.JEL.length + ' jellies');
   let mx = 0, m100 = 0; const put = () => {}; Object.assign(E.G, { x: 0, y: -30, z: 0, n: 40 }); for (let i = 0; i < 40; i++) E.TF.set([0, -30, -2 - i * .85], i * 3);
   const t0 = process.hrtime.bigint(); let sink = 0;
   for (let s = 0; s < 10000; s++) { E.G.t += DT; E.G.yaw += .002; E.G.x = Math.sin(s * .003) * 80; E.G.z = Math.cos(s * .003) * 80; E.G.n = 40; E.HAZ.step(DT);
@@ -214,6 +215,54 @@ for (const zone of [3, 4]) { // Shadow Wrasse: the disabled fallback, still chec
 { // zone-1 build beats: rip currents (the helpful hazard) appear; urchins still wait for zone 2
   const E = mkEnv(); E.setRoad({ seg: (x, z) => ({ beat: 'build', zone: 1, nExp: 12, dir: [0, 1], s: z, d: x }) }); E.HAZ.build([site('current', 1, { along: 1 }), site('urchin', 1, { x: 300 })]);
   check('zone-1 build beat: currents yes, urchins no', 1, E.HAZ.L.length === 1 && E.HAZ.L[0].t === 'current', E.HAZ.L.map(h => h.t).join(',') || 'none'); }
+// ---- 5. Canyon Rush (D.rush): curtains with a clear gap, tier gating, ignored types, slot recycling at speed, tells at local speed, river streaks, edges
+const rushEnv = () => { const E = mkEnv(); E.D.rush = 1; E.setRoad({ seg: (x, z) => ({ beat: 'run', zone: 1, tier: 0, nExp: 12, dir: [0, 1], s: z, d: x }) }); E.ENV.rush = []; return E; };
+const curtain = (tier, z, gx, extra) => Object.assign({ k: 'haz', type: 'jelly', rush: 1, tier, x: 0, z, dx: 0, dz: 1, w: 40, gap: { x: gx, y: -28, z, r: 5 } }, extra || {});
+const jHard = (j, x, y, z) => Math.min(Math.hypot(j.x - x, (j.y - y) * 1.2, j.z - z) - j.r, Math.hypot(j.x - x, y - Math.max(j.y - 4, Math.min(y, j.y)), j.z - z) - .55);
+const vRush = 29;  // Sailfin cap (base 17 + 12)
+for (const tier of [0, 2, 5, 10]) {
+  const E = rushEnv(); E.HAZ.build([curtain(tier, 0, 7)]); const h = E.HAZ.L[0], g = h.g; let clr = 99, vmax = 0; const c0 = h.J.map(j => j.cx);
+  Object.assign(E.G, { x: g.x, y: g.y, z: -30, v: vRush });
+  for (let s = 0; s < 1800; s++) { E.G.t += DT; const px = h.J.map(j => j.cx); E.HAZ.step(DT); h.J.forEach((j, i) => vmax = Math.max(vmax, Math.abs(j.cx - px[i]) / DT));
+    for (const j of h.J) { const a = j.ph + E.G.t * j.w; j.x = j.cx + Math.cos(a) * j.R; j.z = j.cz + Math.sin(a) * j.R; j.y = j.cy + j.h + Math.sin(E.G.t * .7 + j.ph) * 1.2; clr = Math.min(clr, jHard(j, g.x, g.y, g.z)); } }
+  check('rush curtain gap clear', tier, clr >= g.r + 1.5 && h.J.length >= 8, h.J.length + ' jellies; gap r ' + g.r + ': nearest sting ' + f1(clr) + ' m from its centre (need ' + f1(g.r + 1.5) + ')');
+  check('rush curtain drift', tier, tier < 2 ? vmax === 0 : vmax <= 1 + 1e-9, tier < 2 ? 'static' : 'sway ' + f1(vmax) + ' m/s');
+  const E2 = rushEnv(); E2.HAZ.build([curtain(tier, 0, 7)]); const R = sim(E2, { v: vRush, n: 10, x: 7, y: -28, z0: -200, T: 300 / vRush });
+  check('rush: through the gap at 29 m/s', tier, R.lost === 0 && R.ram === 0, 'lost ' + R.lost + ', hits ' + R.ram);
+}
+{ // tier gating and ignored types
+  const E = rushEnv(); E.HAZ.build([curtain(0, 0, 0), site('urchin', 1, { rush: 1, tier: 1, x: 100 }), site('urchin', 1, { rush: 1, tier: 2, x: 200 }), site('sandfall', 1, { rush: 1, tier: 3, x: 300 }), site('sandfall', 1, { rush: 1, tier: 4, x: 400 }),
+    site('geyser', 4, { x: 500 }), site('murk', 4, { x: 600 }), site('dusk', 4, { x: 700 }), site('nipper', 4, { x: 800 })]);
+  const got = E.HAZ.L.map(h => h.t + (h.t === 'jelly' ? '' : '@' + h.tier)).join(',');
+  check('rush tiers: jelly 0, urchin 2, sandfall 4', 0, got === 'jelly,urchin@2,sandfall@4', got);
+  check('rush ignores geyser/murk/dusk', 0, !/geyser|murk|dusk|wrasse/.test(got), 'built: ' + got); }
+{ // tells at local speed: first glow >= 2.5 s ahead at 29 m/s (>= 73 m)
+  for (const [ty, st] of [['jelly', curtain(0, 0, 0)], ['urchin', site('urchin', 1, { rush: 1, tier: 2 })], ['sandfall', site('sandfall', 1, { rush: 1, tier: 4, side: 1, width: 36 })]]) {
+    const E = rushEnv(); E.HAZ.build([st]); const h = E.HAZ.L[0], R = sim(E, { v: vRush, n: 10, x: ty === 'urchin' ? 40 : 0, y: -28, z0: -400, T: 500 / vRush });
+    check('rush tell >= 2.5 s at 29 m/s', ty, R.seenD >= 2.5 * vRush, 'first glow ' + f1(R.seenD) + ' m = ' + f1(R.seenD / vRush) + ' s ahead'); } }
+{ // slot recycling at 30 m/s: a curtain every 36 m (1.2 s) for 3 km, 30 free jellies; rebuilt every 300 m like cell changes
+  const E = rushEnv(), Z = [], put = () => {}; for (let k = 0; k < 85; k++) Z.push(150 + k * 36); E.ENV.base = 17; for (let i = 0; i < 30; i++) E.JEL.push({ cx: 0, cy: -30, cz: -300 - i, x: 0, y: -30, z: -300 - i, R: 1, ph: 0, w: .1, h: 0, r: 1.5 });
+  Object.assign(E.G, { x: 7, y: -28, z: 0, v: 30, n: 20 }); for (let i = 0; i < 20; i++) E.TF.set([7, -28, -2 - i * .85], i * 3);
+  let maxJ = 0, maxL = 0, late = 0, miss = 0, nb = -1e9, us = 0, sink = 0; const crossed = new Set(), onT = new Map();
+  for (let s = 0; s < 3200 / 30 / DT; s++) { E.G.t += DT; E.G.z += 30 * DT;
+    if (E.G.z - nb > 300) { nb = E.G.z; E.HAZ.build(Z.filter(z => z > E.G.z - 600 && z < E.G.z + 1200).map(z => curtain(10, z, 7))); }
+    const t0 = process.hrtime.bigint(); E.HAZ.step(DT); for (let k = 0; k < 150; k++) sink += E.HAZ.dist(E.G.x, E.G.y - k * .01, E.G.z - k * .3); E.HAZ.fill(put, 320); sink += E.HAZ.lightMul(); us += Number(process.hrtime.bigint() - t0) / 1e3;
+    for (const j of E.JEL) { const a = j.ph + E.G.t * j.w; j.x = j.cx + Math.cos(a) * j.R; j.z = j.cz + Math.sin(a) * j.R; j.y = j.cy + j.h + Math.sin(E.G.t * .7 + j.ph) * 1.2; }
+    maxJ = Math.max(maxJ, E.JEL.length); maxL = Math.max(maxL, E.HAZ.L.length);
+    for (const h of E.HAZ.L) { if (h.on && !onT.has(h.key)) onT.set(h.key, E.G.t); if (!crossed.has(h.key) && E.G.z >= h.g.z) { crossed.add(h.key); if (!h.on) miss++; else if (E.G.t - onT.get(h.key) < 1.2) late++; } }
+    for (let i = 0; i < E.G.n; i++) for (const j of E.JEL) if (j.hz && jHard(j, E.TF[i * 3], E.TF[i * 3 + 1], E.G.z - 2 - i * .85) < .35) { miss += 100; break; } }
+  check('rush JEL <= 40 at 30 m/s', 10, maxJ <= 40 && miss === 0 && late === 0, crossed.size + ' curtains crossed, all live >= 1.2 s before; JEL max ' + maxJ + ', instances max ' + maxL);
+  check('rush culls curtains behind', 10, maxL <= 40 && !E.HAZ.L.some(h => h.rj && E.G.z - h.g.z > 45), 'oldest kept ' + f1(Math.max(...E.HAZ.L.filter(h => h.rj).map(h => E.G.z - h.g.z))) + ' m behind');
+  check('rush per-step cost', 10, us / (3200 / 30 / DT) <= 60, f1(us / (3200 / 30 / DT)) + ' µs/step (step + 150 dist + fill, full slots)'); }
+{ // sandfall in rush: one rushHit per pour, no scatter
+  const E = rushEnv(); E.HAZ.build([site('sandfall', 1, { rush: 1, tier: 4, side: 1, width: 36 })]); const h = E.HAZ.L[0]; E.HAZ.dbg = [];
+  const R = sim(E, { v: 0, hold: 1, n: 20, x: 14, z0: 0, y: h.fl + 8, T: 13 }); const hits = E.HAZ.dbg.filter(e => e.ev === 'hit').length;
+  check('rush sandfall: one rushHit per pour', 4, hits >= 1 && E.ENV.rush.length === hits && E.ENV.rush.every(k => k === 'sandfall') && R.lost === 0, hits + ' pours, rushHit x' + E.ENV.rush.length + ', fish scattered by HAZ ' + R.lost); }
+{ // river streaks and bar edges
+  const E = rushEnv(); E.G.v = 25; const K = []; E.HAZ.step(DT); E.HAZ.fill((x, y, z, s, dx, dy, dz, k) => K.push([k, dx, dz]), 320);
+  const st = K.filter(q => q[0] === 14); check('rush river streaks', 0, st.length > 0 && st.length <= 40 && st.every(q => q[2] > 0), st.length + ' kind-14 streaks, flowing down-canyon');
+  const E2 = rushEnv(); E2.HAZ.build([{ k: 'haz', type: 'edge', pts: [[0, -30, 10], [2, -30, 10], [4, -30, 10], [6, -30, 10]] }]); E2.G.z = -40; E2.HAZ.step(DT); const K2 = []; E2.HAZ.fill((x, y, z, s, dx, dy, dz, k) => K2.push([k, s]), 320);
+  check('rush bar edges: faint kind 12, no collision', 0, K2.filter(q => q[0] === 12).length === 4 && K2.filter(q => q[0] === 12).every(q => q[1] < .6) && E2.HAZ.dist(2, -30, 10) === 99 && !E2.HAZ.near(2, 10, 5), '4 strips, dist 99'); }
 // ---- table
 const w = [0, 0, 0, 0]; rows.forEach(r => r.forEach((c, i) => w[i] = Math.max(w[i], String(c).length)));
 for (const r of [['check', 'zone', 'result', 'detail'], ...rows]) console.log(r.map((c, i) => String(c).padEnd(w[i])).join('  '));
