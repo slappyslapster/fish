@@ -65,7 +65,7 @@ fn uoct(e:vec2f)->vec3f{var n=vec3f(e,1.-abs(e.x)-abs(e.y));let t=max(-n.z,0.);n
 // ---------- generation: SDFs, surface nets, heightmap, placement ----------
 const S_GEN=/*wgsl*/`
 struct P{m:mat4x4f,org:vec3f,cs:f32,mode:u32,maxV:u32,maxI:u32,cap:u32,vb:u32,ib:u32,slot:u32,pln:u32,pl:array<vec4u,8>}
-struct SP{shw:mat4x4f,whw:mat4x4f,sh:vec4f,wh:vec4f,gm:vec4f,reg:array<vec4f,20>,gul:array<vec4f,40>,prm:array<vec4f,512>,win:vec4f,win2:vec4f,cav:array<vec4f,192>,cvh:array<vec4f,8>,cvn:vec4f,cvr:array<vec4f,8>,isl:array<vec4f,4>}
+struct SP{shw:mat4x4f,whw:mat4x4f,sh:vec4f,wh:vec4f,gm:vec4f,reg:array<vec4f,20>,gul:array<vec4f,40>,prm:array<vec4f,512>,win:vec4f,win2:vec4f,cav:array<vec4f,192>,cvh:array<vec4f,8>,cvn:vec4f,cvr:array<vec4f,8>,isl:array<vec4f,4>,rdh:vec4f,rdn:array<vec4f,64>,rds:array<vec4f,80>}
 @group(0) @binding(0) var<uniform> pp:P;
 @group(0) @binding(1) var<storage,read_write> dens:array<f32>;
 @group(0) @binding(2) var<storage,read_write> cell:array<u32>;
@@ -93,24 +93,37 @@ if(!inS){return vec3f(1e3,1e3,1e3);}
 if(dc>8.){return vec3f(1e3,1e3,1e3);}
 dc+=1.3*fbm(p*.13,2)+.45*fbm(p*.45,2);var sk=1e3;var sb=1e3;
 let av=1.7*br-9.;if(dc<2.&&av>=3.){let cl=floor(p.xz/2.6);let ci=vec2i(cl);let hs=h3(vec3i(ci.x,ci.y,77));let cc=(cl+.5+(vec2f(h3(vec3i(ci.x,ci.y,5)),h3(vec3i(ci.x,ci.y,9)))-.5)*1.1)*2.6;
- let rad=(.35+.6*h3(vec3i(ci.x,ci.y,13)))*max(1.,br/6.);let L=min(br*(.3+.55*hs),av*.62);let top=bc.y+br*.85;let bot=bc.y-br*.85;let q=length(p.xz-cc);
+ let rad=(.35+.6*h3(vec3i(ci.x,ci.y,13)))*max(1.,br/6.);var L=min(br*(.3+.55*hs),av*.62);if(sp.cvn.w>0.){L=min(L,sp.cvn.w*br);}let top=bc.y+br*.85;let bot=bc.y-br*.85;let q=length(p.xz-cc);
  CAT=vec3f(cc.x,top+1.6,cc.y);CAB=vec3f(cc.x,bot-1.6,cc.y);
  if(hs>.4){let tt=clamp((top-p.y)/L,0.,1.);sk=max(q-rad*(1.-tt)-.05,max(p.y-top-1.5,top-L-p.y))*.6;}
  if(hs<.65){let L2=min(L*.55,av*.38);let tt=clamp((p.y-bot)/L2,0.,1.);sb=max(q-rad*1.25*(1.-tt)-.05,max(bot-1.5-p.y,p.y-bot-L2))*.6;}}
 return vec3f(dc,sk,sb);}
+// Tide Road (runs only, sp.rdh.x>0): the route polyline (rdn: x,z,s,heading) and its beat table (rds, 4 rows a beat: [s0,s1,kind,plateau top], hills/canyon/ridge/terrace,
+// [edge,rough,base offset,crag], kind data: canyon [-,half width,meander,rise] / cave [skylight s,plateau s0,s1,half width]). Mirrored by colR() in game/road.js.
+// rdQ -> (distance, s, signed side u): mitred slabs between the nodes' bisector planes, so s and u stay continuous across the polyline's joints
+fn rdQ(q:vec2f)->vec3f{let n=i32(sp.rdh.x);var bd=1e9;var bs=0.;var bu=0.;for(var i=0;i<n-1;i++){let A=sp.rdn[i];let B=sp.rdn[i+1];let ta=vec2f(sin(A.w),cos(A.w));let tb=vec2f(sin(B.w),cos(B.w));let da=dot(q-A.xy,ta);let db=dot(q-B.xy,tb);
+ if(da>=0.&&db<=0.){let t=da/max(da-db,1e-6);let P=mix(A.xy,B.xy,t);let T=normalize(mix(ta,tb,t));let u=T.y*(q.x-P.x)-T.x*(q.y-P.y);if(abs(u)<bd){bd=abs(u);bs=mix(A.z,B.z,t);bu=u;}}}
+if(bd>=1e8){let A=sp.rdn[0];bd=distance(q,A.xy);bs=A.z;bu=bd;}return vec3f(bd,bs,bu);}
 fn colG(q:vec2f)->vec4f{
 let tb=sp.reg[1];let sd=tb.w;var P2=sp.reg[2];var P3=sp.reg[3];
-if(P3.z>.5){let b1=fbm(vec3f(q*.0016,sd+21.),2);let b2=fbm(vec3f(q*.0016,sd+33.),2);let b3=fbm(vec3f(q*.0019,sd+45.),2);
+let RD=sp.rdh.x>0.;var RQ=vec3f(1e9,0.,0.);var bo=0.;var RC=vec4f(0.);var RP=vec4f(0.);
+if(RD){RQ=rdQ(q);let wr=1.-smoothstep(100.,160.,RQ.x);var a2=vec4f(0.);var a3=vec4f(0.);var ws=0.;var cw=0.;var cp=vec4f(0.);
+ for(var k=0;k<i32(sp.rdh.y);k++){let S0=sp.rds[k*4];let w=smoothstep(S0.x-30.,S0.x+30.,RQ.y)*(1.-smoothstep(S0.y-30.,S0.y+30.,RQ.y));if(w<=0.){continue;}ws+=w;a2+=w*sp.rds[k*4+1];a3+=w*sp.rds[k*4+2];let S3=sp.rds[k*4+3];
+  if(S0.z==1.){cw+=w;cp+=w*S3;}if(S0.z==2.){let wp=smoothstep(S3.y-25.,S3.y,RQ.y)*(1.-smoothstep(S3.z,S3.z+25.,RQ.y))*(1.-smoothstep(S3.w-25.,S3.w,RQ.x));if(wp>RP.x){RP=vec4f(wp,S0.w,S3.x,0.);}}}
+ let N2=vec4f(.8,0.,4.,0.);let N3=vec4f(.82,.8,0.,.9);P2=mix(N2,a2+(1.-ws)*N2,wr);P3=mix(N3,a3+(1.-ws)*N3,wr);bo=P3.z;P3.z=0.;if(cw>0.){RC=vec4f(cw*wr,cp.yzw/cw);}}
+else if(P3.z>.5){let b1=fbm(vec3f(q*.0016,sd+21.),2);let b2=fbm(vec3f(q*.0016,sd+33.),2);let b3=fbm(vec3f(q*.0019,sd+45.),2);
 P2=vec4f(.3+1.7*clamp(.5+b3*1.5,0.,1.),34.*smoothstep(-.12,.18,b1),20.*smoothstep(-.12,.18,b2),smoothstep(-.05,.2,-b1-b2*.5));P3=vec4f(mix(.82,.6,smoothstep(.1,.45,b1)),.6+.8*clamp(.5+b2,0.,1.),1.,.6+1.2*clamp(.5-b3,0.,1.));}
-var h=tb.x+9.*P2.x*fbm(vec3f(q*.0035,sd),4)+3.5*P3.y*fbm(vec3f(q*.013,sd+3.),3);
+var h=tb.x+9.*P2.x*fbm(vec3f(q*.0035,sd),4)+3.5*P3.y*fbm(vec3f(q*.013,sd+3.),3);if(RD){h+=bo;}
 let X4=sp.reg[4];let cf=select(1.,X4.x,X4.x>0.);var cn=1.-abs(fbm(vec3f(q*.0028*cf,sd+7.),3)*2.);if(X4.y>0.){cn=max(cn,1.-abs(fbm(vec3f(q*.0021*cf,sd+19.),3)*2.));}h-=P2.y*smoothstep(P3.x,.96,cn);
 if(X4.z>0.){let ca=cos(X4.w);let sa=sin(X4.w);let cu=q.x*ca+q.y*sa;let cv=-q.x*sa+q.y*ca;let mv=22.*sin(cu*.011)+9.*sin(cu*.029+1.3);let dd=abs(cv-mv);h=mix(h,min(h,tb.x-X4.z+2.5*fbm(vec3f(q*.02,sd+5.),2)),1.-smoothstep(9.,20.,dd));cn=max(cn,1.-smoothstep(9.,20.,dd));}
-let rd=1.-abs(fbm(vec3f(q*.0024,sd+11.),3)*2.);h+=P2.z*smoothstep(.85,.98,rd)*(.6+.4*fbm(vec3f(q*.02,sd),2));
+if(RC.x>0.){let mv=RC.z*(22.*sin(RQ.y*.011)+9.*sin(RQ.y*.029+1.3));let wl=smoothstep(RC.y,RC.y+22.,abs(RQ.z-mv));let fl=tb.x-2.+2.5*fbm(vec3f(q*.02,sd+5.),2);let top=max(h,tb.x+RC.w+3.*fbm(vec3f(q*.011,sd+83.),2));h=mix(h,mix(fl,top,wl),RC.x);cn=max(cn,RC.x*(1.-abs(2.*wl-1.)));}
+var rd=1.-abs(fbm(vec3f(q*.0024,sd+11.),3)*2.);h+=P2.z*smoothstep(.85,.98,rd)*(.6+.4*fbm(vec3f(q*.02,sd),2));
 if(P2.w>0.){let hh=(h-tb.x)/6.;let th=tb.x+(floor(hh)+smoothstep(.3,.7,fract(hh)))*6.;h=mix(h,th,P2.w);}
 var fw=false;var fv=0.;for(var i=5;i<20;i++){let r=sp.reg[i];if(r.z>0.){let w=1.-smoothstep(r.z*.75,r.z*1.4,distance(q,r.xy));if(w>0.){if(!fw){fw=true;fv=1.5*fbm(vec3f(q*.03,sd),2);}h=mix(h,tb.x+fv,w);}}}
+var cw4=P3.w;if(RP.x>0.){var pt=RP.y+1.5*fbm(vec3f(q*.02,sd+71.),3);if(RP.z>0.){pt=mix(pt,-24.,1.-smoothstep(7.,12.,length(vec2f(RQ.y-RP.z,RQ.z))));}h=mix(h,pt,RP.x);cn*=1.-RP.x;rd*=1.-RP.x;cw4=mix(cw4,.6,RP.x);}
 let ni=i32(sp.cvn.z);for(var i=0;i<ni;i++){let I=sp.isl[i];let r=distance(q,I.xy);if(r<I.z*1.6){let w=fbm(vec3f(q*.006,sd+61.),3);let t=clamp(1.-r/(I.z*(1.+.5*w)),0.,1.);
- let rid=1.-abs(fbm(vec3f(q*.017,sd+67.),3)*2.);let hp=tb.x+(-15.-tb.x)*smoothstep(0.,.55,t)+(I.w+15.)*smoothstep(.5,.6,t)+16.*t*(1.-t)*(rid-.45);h=max(h,hp);}}
-return vec4f(h,cn,rd,P3.w);}
+ let rid=1.-abs(fbm(vec3f(q*.017,sd+67.),3)*2.);let hb=select(tb.x,min(h,tb.x),RD);let hp=hb+(-15.-hb)*smoothstep(0.,.55,t)+(I.w+15.)*smoothstep(.5,.6,t)+16.*t*(1.-t)*(rid-.45);h=max(h,hp);}}
+return vec4f(h,cn,rd,cw4);}
 fn PLI(k:u32)->i32{let w=pp.pl[k>>3u][(k>>1u)&3u];return i32((w>>((k&1u)*16u))&0xffffu);}
 var<private> ETH:f32=1.;
 fn sdG3(p:vec3f,c:vec4f)->vec2f{
@@ -817,6 +830,7 @@ let V=normalize(u.cam.xyz-i.wp);
 let bot=i.uv.y>5.;let top=!bot;if(dot(n,V)<0.){n=normalize(n-V*(dot(n,V)-.05));}let uv=select(i.uv,i.uv-vec2f(0.,10.),bot);
 let au=abs(uv.x);
 let pl=i.s==0u&&u.pd.w>0.;let ty=select(0u,u32(u.qf.z+.5),pl);let sk=select(0u,u32(u.qf.w+.5),pl);
+let mk=select(0.,u.am[(max(i.s,1u)-1u)*2u+1u].w,u.win.w>.5&&i.s>0u);let dk=mk>.5&&mk<1.5;  // wild manta skin (UF[144+k*8+7]): 1 dark tail-nipper, 2 dim silver
 let inkc=inkSk(i,n,V,uv);if(sk==3u){return vec4f(fog(inkc,i.wp),1.);}  // Boiling Ink: paper body, shaky outlines that redraw on a stepped clock
 var alb:vec3f;var em=vec3f(0.);
 if(ty==1u){alb=turtleAlb(uv,top,sk);em=turtleEm(uv,top,sk);}
@@ -825,13 +839,15 @@ else{
 if(top){alb=vec3f(.03,.04,.06);alb=mix(alb,vec3f(.55,.58,.6),(1.-smoothstep(-.2,.15,n3(vec3f(uv*vec2f(3.,4.),f32(i.s)))))*smoothstep(.15,.4,au)*smoothstep(.15,.3,uv.y)*(1.-smoothstep(.45,.6,uv.y)));}
 else{alb=vec3f(.78,.8,.82);alb=mix(alb,vec3f(.08),smoothstep(.75,.95,au)+smoothstep(.55,.7,n3(vec3f(uv*9.,f32(i.s)))));}
 let wild=u.win.w>.5&&i.s>0u;if(wild&&top){alb=mix(vec3f(.16,.22,.3),vec3f(.72,.78,.82),smoothstep(.2,.45,au)*smoothstep(.12,.3,uv.y)*(1.-smoothstep(.5,.65,uv.y)));}
+if(dk){alb=select(vec3f(.07,.06,.08),vec3f(.014,.01,.022),top);}else if(mk>1.5){alb=select(vec3f(.7,.72,.74),mix(vec3f(.38,.42,.46),vec3f(.8,.83,.86),smoothstep(.2,.5,au)),top);}
 
 
 if(pl&&sk==1u){alb=select(vec3f(.05,.07,.1),vec3f(.015,.02,.03),top);let g=fract(vec2f(au*14.,uv.y*6.))-.5;let sp=(1.-smoothstep(.12,.3,length(g)))*step(.45,h3(vec3i(vec2i(floor(vec2f(au*14.,uv.y*6.))),3)))*select(.3,1.,top);em=vec3f(.15,.55,1.)*sp*(.6+.4*sin(u.cam.w*2.2+uv.y*9.));}
 if(pl&&sk==2u){let bd=smoothstep(.35,.6,sin(au*16.+uv.y*4.));alb=select(vec3f(.92,.82,.66),mix(vec3f(.72,.24,.19),vec3f(.95,.58,.18),bd),top);}
 }
 var col=lit(i.wp,n,alb,1.,fw)+em;let wild=u.win.w>.5&&i.s>0u;
-if(wild){let sc2=fract(vec2f(au*30.,uv.y*8.))-.5;let sp3=(1.-smoothstep(.1,.25,length(sc2)))*step(.5,h3(vec3i(vec2i(floor(vec2f(au*30.,uv.y*8.))),9)))*smoothstep(.15,.3,au);let rim=pow(1.-max(dot(n,V),0.),2.5);col+=vec3f(.25,.75,1.)*(sp3*1.1+rim*.45)+vec3f(.5,.85,1.)*smoothstep(.85,.97,au)*.6;}
+if(wild){let sc2=fract(vec2f(au*30.,uv.y*8.))-.5;let sp3=(1.-smoothstep(.1,.25,length(sc2)))*step(.5,h3(vec3i(vec2i(floor(vec2f(au*30.,uv.y*8.))),9)))*smoothstep(.15,.3,au);let rim=pow(1.-max(dot(n,V),0.),2.5);
+ if(dk){col+=vec3f(.3,.04,.2)*rim*.55;}else{col+=(vec3f(.25,.75,1.)*(sp3*1.1+rim*.45)+vec3f(.5,.85,1.)*smoothstep(.85,.97,au)*.6)*select(1.,.35,mk>1.5);}}  // the tail-nipper keeps only a dull violet rim
 if(pl&&ty==1u&&top&&abs(uv.x)<.62){col+=vec3f(.35,.9,1.)*(u.sw.x*.16*scute(uv)+u.sw.y*.9);}if(pl){let rk=select(u.sw.w,u.sw.w-1.,u.sw.w>1.5);col+=vec3f(.35,.85,1.)*pow(1.-max(dot(n,V),0.),2.2)*rk*.9+alb*rk*.18;}  // rim light: the menu hero shot, and a glow while the Sailfin dashes  // Shellback shell: seams glow when charged, the shell flashes when it blocks a cut
 return vec4f(fog(col,i.wp),1.);}
 `;
@@ -1011,7 +1027,7 @@ const vtxB=buf(NSL*VCAP*16,GU.STORAGE|GU.VERTEX),idxB=buf(NSL*ICAP*4,GU.STORAGE|
 const cntB=buf(32,GU.STORAGE|GU.COPY_SRC|GU.COPY_DST,new Uint32Array(8));
 const densB=buf((COLO+GN*GN*4)*4,GU.STORAGE),cellB=buf(65**3*4,GU.STORAGE),hmB=buf(256*256*8,GU.STORAGE|GU.COPY_SRC);
 const INVF=(()=>{const a=new Float32Array(5*CAPN*8);for(let i=1;i<a.length;i+=8)a[i]=1e6;return a})();
-const instB=buf(5*CAPN*32,GU.STORAGE|GU.COPY_SRC|GU.COPY_DST,INVF),pcB=buf(20,GU.STORAGE|GU.COPY_SRC|GU.COPY_DST),spB=buf(12768,GU.UNIFORM|GU.COPY_DST);
+const instB=buf(5*CAPN*32,GU.STORAGE|GU.COPY_SRC|GU.COPY_DST,INVF),pcB=buf(20,GU.STORAGE|GU.COPY_SRC|GU.COPY_DST),spB=buf(15088,GU.UNIFORM|GU.COPY_DST);
 const sdgB=buf(Math.max(385*33*385,64*GBS)*4,GU.STORAGE|GU.COPY_SRC);
 const NJ=512,jobB=buf(NJ*256,GU.UNIFORM|GU.COPY_DST),JF=new Float32Array(NJ*64),JU=new Uint32Array(JF.buffer);
 const BLX=a=>dev.createBindGroupLayout({entries:a.map(([b,c])=>({binding:b,visibility:E[c][0],...E[c][1]}))});
@@ -1030,11 +1046,11 @@ function job(m,org,cs,mode,o){o=o||{};const j=JR++%NJ,b=j*64;JF.set(m,b);JF[b+16
  JU.fill(0,b+28,b+60);const L=o.pl;if(!L)JU[b+27]=0xffffffff;else{JU[b+27]=L.length;for(let k=0;k<L.length;k++)JU[b+28+(k>>1)]|=L[k]<<((k&1)*16)}
  dev.queue.writeBuffer(jobB,j*256,JF,b,60);return j}
 // prims that can touch a box (centre cx,cz, half size r): the shader skips anything farther than 80 m per sample
-function plist(cx,cz,r){const P=GMAP&&GMAP.prm;if(!P)return null;const n=Math.min(P.length/8,128)|0,R=r+81,out=[];for(let i=0;i<n;i++)if(Math.abs(P[i*8]-cx)<=R&&Math.abs(P[i*8+2]-cz)<=R){if(out.length>=64)return null;out.push(i)}return out}
+function plist(cx,cz,r){const P=GMAP&&GMAP.prm;if(!P)return null;const n=Math.min(P.length/8,GMAP.road?256:128)|0,R=r+81,out=[];for(let i=0;i<n;i++)if(Math.abs(P[i*8]-cx)<=R&&Math.abs(P[i*8+2]-cz)<=R){if(out.length>=64)return null;out.push(i)}return out}
 const run=(f)=>{const e=dev.createCommandEncoder(),p=e.beginComputePass();f(p);p.end();dev.queue.submit([e.finish()])};
 const wait=()=>dev.queue.onSubmittedWorkDone();
 const readBuf=async(b,n,off)=>{const r=dev.createBuffer({size:n,usage:GU.MAP_READ|GU.COPY_DST}),e=dev.createCommandEncoder();e.copyBufferToBuffer(b,off||0,r,0,n);dev.queue.submit([e.finish()]);await r.mapAsync(GPUMapMode.READ);const a=r.getMappedRange().slice(0);r.unmap();r.destroy();return a};
-let HM=new Float32Array(256*256*2).fill(-40),HW={ox:-576,oz:-576,c:4.5},SW={ox:-576,oz:-576,c:3,n:385},SDG=null,SHIP,WHALE,whX,whZ,SPF=new Float32Array(3192),regenning=0,GMAP=null,AP=null,WV=0;
+let HM=new Float32Array(256*256*2).fill(-40),HW={ox:-576,oz:-576,c:4.5},SW={ox:-576,oz:-576,c:3,n:385},SDG=null,SHIP,WHALE,whX,whZ,SPF=new Float32Array(3772),regenning=0,GMAP=null,AP=null,WV=0;
 // height map: 256x256 cells addressed toroidally by world cell, so a moving window only fills in new blocks
 const hS=(x,z,c)=>{const H=HW,lx=Math.round(H.ox/H.c),lz=Math.round(H.oz/H.c);let gx=x/H.c-.5,gz=z/H.c-.5;gx=gx<lx?lx:gx>lx+254.999?lx+254.999:gx;gz=gz<lz?lz:gz>lz+254.999?lz+254.999:gz;
 const ix=Math.floor(gx),iz=Math.floor(gz),fx=gx-ix,fz=gz-iz,M=H.a||HM,x0=ix&255,x1=(ix+1)&255,z0=(iz&255)<<8,z1=((iz+1)&255)<<8;
@@ -1045,9 +1061,9 @@ const cr=Math.cos(roll),sr=Math.sin(roll);const u2=up.map((v,i)=>v*cr+s[i]*sr);c
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 return [[...f,0,...u2,0,...z,0,...pos,1],[f[0],u2[0],z[0],0,f[1],u2[1],z[1],0,f[2],u2[2],z[2],0,-dot(f,pos),-dot(u2,pos),-dot(z,pos),1]]};
 // --- world content (SP uniform) ---
-function writeContent(g){SPF.fill(0,40,2332);SPF.fill(0,2340,3192);const il=g.isl||[];il.slice(0,4).forEach((v,i)=>SPF.set(v,3176+i*4));const cv=g.cav||[],ch=g.cvh||[],cr=g.cvr||[];SPF.set(cv.slice(0,768),2340);ch.slice(0,8).forEach((h,i)=>SPF.set(h,3108+i*4));
- cr.slice(0,8).forEach((r,i)=>SPF.set([r[0],Math.max(0,Math.min(r[1],96-r[0]))],3144+i*4));SPF.set([Math.min(cv.length/8,96),Math.min(ch.length,8),Math.min(il.length,4),0],3140);
- SPF.set([1,g.reg.length,g.gul.length,g.prm.length/8],40);g.reg.forEach((r,i)=>i<20&&SPF.set(r,44+i*4));g.gul.slice(0,40).forEach((q,i)=>SPF.set(q,124+i*4));SPF.set(g.prm.slice(0,1024),284);dev.queue.writeBuffer(spB,0,SPF);cvDirty=1;}
+function writeContent(g){SPF.fill(0,40,2332);SPF.fill(0,2340,3772);const il=g.isl||[];il.slice(0,4).forEach((v,i)=>SPF.set(v,3176+i*4));const cv=g.cav||[],ch=g.cvh||[],cr=g.cvr||[];SPF.set(cv.slice(0,768),2340);ch.slice(0,8).forEach((h,i)=>SPF.set(h,3108+i*4));
+ cr.slice(0,8).forEach((r,i)=>SPF.set([r[0],Math.max(0,Math.min(r[1],96-r[0]))],3144+i*4));SPF.set([Math.min(cv.length/8,96),Math.min(ch.length,8),Math.min(il.length,4),g.road?g.road[2]:0],3140);if(g.road)SPF.set(g.road.subarray(0,580),3192);
+ SPF.set([1,g.reg.length,g.gul.length,g.road?Math.min(g.prm.length/8,256):g.prm.length/8],40);g.reg.forEach((r,i)=>i<20&&SPF.set(r,44+i*4));g.gul.slice(0,40).forEach((q,i)=>SPF.set(q,124+i*4));SPF.set(g.prm.slice(0,g.road?2048:1024),284);dev.queue.writeBuffer(spB,0,SPF);cvDirty=1;}
 function writeWin(){SPF[2332]=HW.ox;SPF[2333]=HW.oz;SPF[2334]=HW.c;SPF[2335]=GMAP&&GMAP.plim||0;SPF[2336]=SW.ox;SPF[2337]=SW.oz;SPF[2338]=SW.c;SPF[2339]=SW.n;dev.queue.writeBuffer(spB,2332*4,SPF,2332,8);}
 // --- plants: world-aligned 32 m tiles per type, each tile owns a fixed run of instance slots ---
 const PT=[[3.9,181,1],[3.2,98,1],[6,114,0],[3.3,98,0],[2,64,1]].map(([spc,R,f],ty)=>{let m=Math.max(1,Math.round(32/(spc*(f?QL.dens||1:1))));const NT=Math.ceil(2*(R+23)/32)+1;while(NT*NT*m*m>CVB&&m>1)m--;return {ty,m,spc:32/m,R,NT,keys:new Array(NT*NT).fill(null),cost:Math.max(.02,m*m*(ty==0?22:15)/1e5)}});
@@ -1302,7 +1318,7 @@ window.R=async(t,x,y,z,yaw,pitch,w,h)=>{resize(w||W||2560,h||H||1440);cam.p[0]=x
 window.RB=async(bt,w,h)=>{resize(w||2560,h||1440);benchCam(bt);setCam(bt);dev.queue.writeBuffer(uB,0,UF);encode();await wait();return 1};
 window.SNAP=async()=>{const e=dev.createCommandEncoder();e.copyTextureToBuffer({texture:R.off},{buffer:R.rb,bytesPerRow:R.bpr},[W,H]);dev.queue.submit([e.finish()]);await R.rb.mapAsync(GPUMapMode.READ);const m=new Uint8Array(R.rb.getMappedRange()),a=new Uint8ClampedArray(W*H*4);for(let y=0;y<H;y++)a.set(m.subarray(y*R.bpr,y*R.bpr+W*4),y*W*4);R.rb.unmap();if(FMT=='bgra8unorm')for(let i=0;i<a.length;i+=4){const t=a[i];a[i]=a[i+2];a[i+2]=t}const c=new OffscreenCanvas(W,H);c.getContext('2d').putImageData(new ImageData(a,W,H),0,0);const b=await c.convertToBlob({type:'image/png'});const r=new FileReader();return await new Promise(res=>{r.onload=()=>res(r.result);r.readAsDataURL(b)})};window.__dev=dev;window.__ctx=ctx;window.__info={chunks:()=>liveSlots.length,ts:TS};if(CAPM)window.__inst=[...new Float32Array(await readBuf(instB,5*CAPN*32))];
 O.textContent='Click to dive in · WASD move · mouse look · Q/E up/down · Shift faster · B benchmark';
-if(GM){O.style.display='none';GM.ready(AP={regen:async(g,cx,cz)=>{await startWorld(g,cx||0,cz||0);return {hS,SDG}},content:g=>{if(!GMAP)return;GMAP.reg=g.reg;GMAP.gul=g.gul;GMAP.prm=g.prm;GMAP.detail=g.detail;GMAP.cav=g.cav;GMAP.cvh=g.cvh;GMAP.cvr=g.cvr;GMAP.isl=g.isl;GMAP.caves=g.caves;writeContent(GMAP)},gw:SW,hw:HW,winVer:0,hmBlocks:[],perf:()=>window.__perf,gpuBench,profile:()=>MOB?'phone':'pc',live:()=>liveSlots.length,dev,SM,RP,BL,BG,lC,gMain,DS,DT,ADD,PRE,HDR,MS,S_U,S_B,S_N,S_L,hS,SDG,cam,UF,cv,R,setCam,wait,TS,ctx,FMT,W:()=>W,H:()=>H,});requestAnimationFrame(loop)}else
+if(GM){O.style.display='none';GM.ready(AP={regen:async(g,cx,cz)=>{await startWorld(g,cx||0,cz||0);return {hS,SDG}},content:g=>{if(!GMAP)return;GMAP.reg=g.reg;GMAP.gul=g.gul;GMAP.prm=g.prm;GMAP.detail=g.detail;GMAP.cav=g.cav;GMAP.cvh=g.cvh;GMAP.cvr=g.cvr;GMAP.isl=g.isl;GMAP.caves=g.caves;GMAP.road=g.road;writeContent(GMAP)},gw:SW,hw:HW,winVer:0,hmBlocks:[],perf:()=>window.__perf,gpuBench,profile:()=>MOB?'phone':'pc',live:()=>liveSlots.length,dev,SM,RP,BL,BG,lC,gMain,DS,DT,ADD,PRE,HDR,MS,S_U,S_B,S_N,S_L,hS,SDG,cam,UF,cv,R,setCam,wait,TS,ctx,FMT,W:()=>W,H:()=>H,});requestAnimationFrame(loop)}else
 if(CAPM){O.style.display='none';resize(+Q.get('w')||2560,+Q.get('h')||1440);window.__ready=1;if(Q.has('loop')){window.__frames=0;const L0=loop;window.__loop=n=>{window.__frames++;L0(n)};requestAnimationFrame(loop)}}
 else{setTimeout(()=>O.style.opacity=0,7000);requestAnimationFrame(loop);if(Q.has('bench')||location.hash=='#bench')setTimeout(startBench,1500)}
 </script></body></html>

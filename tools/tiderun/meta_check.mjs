@@ -18,11 +18,11 @@ function world(seed = 1) {
     META: { sd: 0 }, metaSave: () => saves++, sdAdd: (n) => { ctx.META.sd += n; }, toast() {}, pop() {}, burst() {}, tone() {}, metaUI() {}, SFX: { pearl() {}, click() {} }, glyph: s => s,
     IC: { sd: '◎', check: '✓', fish: '<f>', ring: '<r>', bulb: '<b>', star: '<s>', map: '<m>', trophy: '<t>', wave: '<w>', shell: '<sh>', bolt: '<bo>', scissors: '<sc>', pearl: '<p>', swap: '<sw>', key: '<k>', dive: '<d>' },
     G: { st: 'play', score: 0 }, RUN: null, MOD: Object.assign({}, MOD_DEF), SWI: 0, swim: () => ({ per: .25 }), HAZ: {}, TOUCH: false };
-  ctx.Math.random = seeded(seed); ctx.ui = el('div'); ctx.RUN = { on: 1, light: 75, lightMax: 120, zone: 1, dist: 0, t: 0, gifts: [] };
+  ctx.Math.random = seeded(seed); ctx.ui = el('div'); ctx.RUN = { on: 1, light: 70, lightMax: 120, zone: 1, dist: 0, t: 0, gifts: [] };
   vm.createContext(ctx); vm.runInContext(SRC, ctx);
   const advance = ms => { const end = clock + ms; for (;;) { timers.sort((a, b) => a.at - b.at); const t = timers[0]; if (!t || t.at > end) break; clock = t.at; if (t.every) t.at += t.every; else timers.shift(); t.f(); } clock = end; };
   const key = code => { for (const l of listeners.slice()) if (l.t === 'keydown') l.f({ code, repeat: false, preventDefault() {}, stopPropagation() {} }); };
-  const startRun = () => { ctx.RUN = Object.assign(ctx.RUN, { light: 75, zone: 1, dist: 0, t: 0, gifts: [] }); ctx.G.score = 0; ctx.G.st = 'play'; ctx.RUNMETA.reset(); };
+  const startRun = () => { ctx.RUN = Object.assign(ctx.RUN, { light: 70, zone: 1, dist: 0, t: 0, gifts: [] }); ctx.G.score = 0; ctx.G.st = 'play'; ctx.RUNMETA.reset(); };
   return { ctx, RM: ctx.RUNMETA, advance, key, startRun, saves: () => saves, byId, get clock() { return clock; } };
 }
 const W0 = world(7), RM = W0.RM;
@@ -83,7 +83,7 @@ ok(RM.endHTML() === '' && RM.hudHTML() === '' && !RM.wantOffer(), 'inert before 
   ctx.META.sd = 1000; const ap = R.affordablePerk(); ok(ap && ap.id === 'light' && ap.cost === 30 && /light/.test(ap.name), 'affordablePerk → the cheapest: ' + JSON.stringify(ap));
   let k = 0; while (R.buy('light')) k++; ok(k === 3 && ctx.META.sd === 1000 - 190, `Deep Glow buys 3 levels for 190 ◎ (bought ${k})`);
   for (const id of ['wind', 'ring', 'ring', 'reroll', 'gift']) R.buy(id); const P = ctx.META.run.perks; ok(P.wind === 1 && P.ring === 2 && P.reroll === 1 && P.gift === 1, 'other perks buy to their max');
-  W.startRun(); ok(ctx.RUN.light === 90 && ctx.MOD.windTail === 3 && Math.abs(ctx.MOD.restLight - 1.2) < 1e-9, `reset applies perks: light ${ctx.RUN.light}, windTail ${ctx.MOD.windTail}, restLight ${ctx.MOD.restLight}`);
+  W.startRun(); ok(ctx.RUN.light === 100 && ctx.MOD.windTail === 3 && Math.abs(ctx.MOD.restLight - 1.2) < 1e-9, `reset applies perks: light ${ctx.RUN.light}, windTail ${ctx.MOD.windTail}, restLight ${ctx.MOD.restLight}`);
   ok(ctx.RUN.gifts.length === 1 && R.gifts.find(g => g.id === ctx.RUN.gifts[0]).r === 0, 'Tide Blessing starts the run with a common gift: ' + ctx.RUN.gifts[0]);
   for (let i = 0; i < 3; i++) R.onEvent('cash', 4); R.offer(() => {}); ok(R._S().rr === 2, 'Second Look: 2 rerolls per offer'); W.advance(11000);
   ok(/OWNED/.test(R.shrineHTML()) && R.nextPerk() === null, 'shrine shows owned perks; nothing left to buy'); }

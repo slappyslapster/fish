@@ -5,7 +5,7 @@
 // Model: the tail grows linearly between cash-ins to `tail` fish; a cash-in every `every` s (every `gold`-th ring is gold); speed
 // v = base + 0.25·min(n, 40) (the manta: base 15); beats and zones from the distance swum (fallbackBeat: no road.js); grazes add
 // LIGHT.graze; Last light (once, tail >= swTail at zero) survives if the next cash-in is due within LIGHT.swT s.
-// Run 1 ever: no drain until the first cash-in, then drain × LIGHT.first.
+// Run 1 ever: no drain until the first cash-in or LIGHT.hold s, then drain × LIGHT.first.
 const fs = require('fs'), path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../../game/ls.js'), 'utf8');
 const blk = src.slice(src.indexOf('// --light--'), src.indexOf('// --/light--'));
@@ -26,7 +26,7 @@ function run(P, first, trace) {
     const b = L.fallbackBeat(dist), z = b.zone, zr = Z[z] || (Z[z] = { t: 0, drain: 0, gain: 0 });
     n = P.tail * since / P.every; const v = 15 + .25 * Math.min(n, 40);
     if (grace >= 0) { grace -= dt; if (grace < 0) return { t, z, dist, second, Z }; }
-    else if (!(first && !cash)) { const d = L.lightDrain(light, z, b.beat, 1, first, MOD) * dt; light -= d; zr.drain += d; }
+    else if (!(first && !cash && t < L.LIGHT.hold)) { const d = L.lightDrain(light, z, b.beat, 1, first, MOD) * dt; light -= d; zr.drain += d; }
     light += P.grazes / 60 * dt * L.LIGHT.graze; zr.gain += P.grazes / 60 * dt * L.LIGHT.graze;
     since += dt; t += dt; dist += v * dt; zr.t += dt;
     if (since >= P.every) { cash++; const m = P.gold && cash % P.gold === 0 ? 2 : 1, g = L.lightGain(Math.round(P.tail), m, MOD, b.beat === 'rest' || b.beat === 'rest2');
