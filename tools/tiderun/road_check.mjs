@@ -47,7 +47,7 @@ function caveCheck(S) {
 }
 
 // beat content: rest beats clear, gaps, canyon width and pillar gaps, fish clearance, hazards by zone, rings/shoals/whale markers
-const HMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, nipper: 3, rockfall: 3, sandfall: 3 };
+const HMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, dusk: 3, rockfall: 3, sandfall: 3 };
 function contentCheck(nSeg) {
   const f = {}, fail = (n, v) => { (f[n] = f[n] || []).push(v); }; let restClr = Infinity, gap = Infinity, cw = Infinity, pg = Infinity, cmR = Infinity, fishC = Infinity, roadR = Infinity, hazRest = Infinity;
   const SG = []; for (let i = 0; i < nSeg; i++) SG.push(R.segI(i));
@@ -58,7 +58,7 @@ function contentCheck(nSeg) {
     if (b === 'build' && !sp.some(q => q.k === 'fish' && q.gold)) fail('shoal', S.i);
     if (b === 'peakA' && !sp.some(q => q.k === 'ring' && q.m === 2)) fail('exitGold', S.i);
     if (S.cave) { if (!sp.some(q => q.k === 'ring' && q.m === 2 && q.cave)) fail('caveGold', S.i); if (S.zone > 1 && !sp.some(q => q.k === 'ring' && q.m === 4)) fail('caveX4', S.i); }
-    for (const q of sp) if (q.k === 'haz' && HMIN[q.type] > S.zone) fail('hazZone', q.type + '@z' + S.zone);
+    for (const q of sp) if (q.k === 'haz' && !(HMIN[q.type] <= S.zone)) fail('hazZone', q.type + '@z' + S.zone); for (const q of sp) if (q.k === 'haz' && q.type === 'dusk' && b !== 'peakA') fail('duskBeat', b);
     if (S.zone === 1) for (const q of sp) if (q.k === 'haz' && !['current', 'jelly'].includes(q.type)) fail('hazZ1', q.type);
     // gaps between hard objects near the road: ≥ 2·Rt_exp (surface to surface; arches are fly-through gates and only spaced along the road)
     const hard = pc.filter(p => p.k !== 4 && Math.abs(p.u) < 60); for (let a = 0; a < hard.length; a++) for (let c = a + 1; c < hard.length; c++) { const g = (Math.hypot(hard[a].x - hard[c].x, hard[a].z - hard[c].z) - hard[a].rad - hard[c].rad) / (2 * S.Rt); gap = Math.min(gap, g); }

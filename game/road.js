@@ -9,8 +9,8 @@ var ROAD = (() => {
   // biome terrain: P2 = [hills, noise canyons, ridges, terraces], P3 = [canyon edge, roughness, base offset, crag]; N2/N3 = the neutral plain off the road
   const BIO = { open: [[.45, 0, 0, 0], [.82, .5, 7, .7]], kelp: [[.4, 0, 0, 0], [.82, .6, 5, .7]], spires: [[.7, 0, 3, 0], [.82, .8, 0, .9]], arches: [[.6, 0, 2, .25], [.82, .7, 0, 1]], isles: [[.8, 0, 5, 0], [.82, .9, -2, 1]],
     canyon: [[.6, 0, 0, 0], [.82, .8, 0, 1.2]], islands: [[.5, 0, 0, 0], [.82, .6, -3, .8]], cave: [[.4, 0, 0, 0], [.82, .6, -9, .8]] }, N2 = [.8, 0, 4, 0], N3 = [.82, .8, 0, .9];
-  const HZ = { canyon: ['current', 'rockfall', 'sandfall'], islands: ['current', 'jelly'], spires: ['urchin', 'nipper'], arches: ['urchin', 'nipper'], isles: ['urchin', 'nipper'], open: ['jelly', 'geyser'], kelp: ['jelly', 'geyser'], cave: ['urchin', 'murk'] },
-    HMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, nipper: 3, rockfall: 3, sandfall: 3 };
+  const HZ = { canyon: ['current', 'rockfall', 'sandfall', 'dusk'], islands: ['current', 'jelly', 'dusk'], spires: ['urchin'], arches: ['urchin'], isles: ['urchin'], open: ['jelly', 'geyser'], kelp: ['jelly', 'geyser'], cave: ['urchin', 'murk'] },
+    HMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, dusk: 3, rockfall: 3, sandfall: 3 };
   const CNAME = ['The Lantern Hollow', 'The Glass Vault', 'The Coral Throat', 'The Tide Halls', 'The Sunken Nave', 'The Pearl Gallery', 'The Ember Deep', 'The Whale Road'];
   const clp = (v, a, b) => v < a ? a : v > b ? b : v, sst = (a, b, x) => { const t = clp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, mix = (a, b, t) => a * (1 - t) + b * t;
   // the renderer's hash and value noise (S_N), so heights here match the GPU
@@ -89,9 +89,9 @@ var ROAD = (() => {
   // ---------------------------------------------------------------- caves: laid out by a 3D turtle in road coordinates, sized from the swimmer's envelope
   // One gallery that follows the road: a ramp down from a notch in the plateau's near cliff (≤ 26°, funnel 16 m → tunnel), a weave of arcs (radius ≥ max(Rt,24)+7),
   // a turnaround chamber (gold ring), a side loop through a second chamber (×4 ring), and a ramp up to a notch in the far cliff. Zone 1: ramp, one chamber under a skylight, ramp.
-  function caveLay(S) { const rt = S.Rt, z1 = S.zone === 1, rT = tunR(rt) + 1, Rf = Math.max(16, rT + 3), rtc = z1 ? rt : Math.max(rt, 24), rho = rtc + 10, dv = RV * (1 - Math.cos(TA));
-    // chambers: the renderer's ellipsoid distance is (|q.xz, q.y·R/V| − R)·V/R, so sideways clearance shrinks by V/R; zone 2+ chambers take a full-lock turn at the Dash's Rt 24
-    const yc = Math.min(ROOF - (z1 ? 14 : 19), ROOF - rT - dv), V = z1 ? 14 : Math.min(19, yc + 57.7), Rc = z1 ? 22 : rtc + 12;
+  function caveLay(S) { const rt = S.Rt, z1 = S.zone === 1, rT = tunR(rt) + 1, Rf = Math.max(16, rT + 3), rtc = Math.max(rt, 24), rho = rtc + 10, dv = RV * (1 - Math.cos(TA));
+    // chambers: the renderer's ellipsoid distance is (|q.xz, q.y·R/V| − R)·V/R, so sideways clearance shrinks by V/R; all chambers take a full-lock turn at Rt 24
+    const yc = Math.min(ROOF - 19, ROOF - rT - dv), V = Math.min(19, yc + 57.7), Rc = rtc + 12;  // every chamber, zone 1's too, takes a full-lock turn at Rt 24 (a long tail or a Dash)
     const lay = flip => { const R = rng(5, S.i), caps = [], main = [], loop = [], cham = []; let P = [0, 0, -12.5], ph = 0, pt = -TA, rc = Rf, out = main, sl = 0, ls = [0, 0]; main.push(P.slice());
     const mv = (L, r1, k) => { if (k === 't' && L > 25) { const n = Math.ceil(L / 25), r0 = rc; for (let j = 1; j <= n; j++) mv(L / n, r0 + (r1 - r0) * j / n, 'T'); for (let j = 1; j <= n; j++) caps[caps.length - j].k = 't'; return; }  // long tunnels in <= 25 m pieces, so they bend with the road
       const Q = [P[0] + Math.cos(pt) * Math.cos(ph) * L, P[1] + Math.cos(pt) * Math.sin(ph) * L, P[2] + Math.sin(pt) * L]; caps.push({ a: [...P, rc], b: [...Q, r1], k }); P = Q; rc = r1; out.push(P.slice()); };
@@ -100,7 +100,7 @@ var ROAD = (() => {
     const chamber = (Rr, Vv, hl, lst, m) => { const cs = P[0] + hl + Rr - 4; caps.push({ a: [cs - hl, P[1], P[2], -Rr], b: [cs + hl, P[1], P[2], -Vv], k: 'c' }); lst.push({ s: cs, u: P[1], y: P[2], R: Rr, V: Vv, hl, m }); mv(2 * (hl + Rr - 4), rT, 't'); };
     // the way in: one straight 'm' (mouth) capsule from the notch down to where a tunnel's roof clears the plateau by 4 m, more ramp, then level out
     mv((-12.5 - (ROOF - rT)) / Math.sin(TA), rT, 'm'); const rest = (P[2] - (yc + dv)) / Math.sin(TA); if (rest > .5) mv(rest, rT, 't'); varc(TA);
-    if (z1) { mv(6, rT, 't'); chamber(Rc, V, 4, cham, 2); mv(6, rT, 't'); }
+    if (z1) { mv(6, rT, 't'); chamber(Rc, V, 2, cham, 2); mv(6, rT, 't'); }
     else { mv(10, rT, 't'); const sg = (R() < .5 ? 1 : -1) * flip, th = .45 + R() * .2; if (S.zone > 2) { harc(sg * th); harc(-2 * sg * th); harc(sg * th); mv(8, rT, 't'); } chamber(Rc, V, 8, cham, 2); mv(10, rT, 't');
       // side loop: leaves 3 m into the next straight (inside it, so it's a branch and not a kink), swings 2*rho out through a second chamber, and rejoins 3 m before its end
       const Rs = Rc, Ls = 2 * (8 + Rs - 4), Lm = 4 * (rho + 4) + Ls + 6, P0 = P.slice(); sl = -sg; ls = [P0[0], P0[0] + Lm]; mv(Lm, rT, 't'); const Pend = P.slice();
@@ -179,7 +179,7 @@ var ROAD = (() => {
         if (t === 'current') haz(t, s, cy ? mvC(S, s) : 0, cy ? FL + 6 : null, { len: 110, r: 12 });
         else if (t === 'jelly') haz(t, s, (r() < .5 ? -1 : 1) * (10 + r() * 20), null, { r: 20 });
         else if (t === 'urchin' || t === 'geyser') { const u = (r() - .5) * 30, w = W(s, u); haz(t, s, u, fl(w[0], w[1]), t === 'geyser' ? { r: 3.5, top: -10 } : { r: 7 }); }
-        else if (t === 'nipper') haz(t, s, 0, null, {});
+        else if (t === 'dusk') haz(t, s, S.kind === 1 ? mvC(S, s) : 0, S.kind === 1 ? FL + 6 : null, {});  // the Dusk Front wakes on peak beats
         else if (t === 'rockfall') haz(t, s, mvC(S, s), FL + 20, { len: 60, r: 7 });
         else if (t === 'sandfall') { const sd = k % 2 ? 1 : -1; haz(t, s, mvC(S, s) + sd * (S.W + 11), FL + 20, { side: sd, w: S.W * .9, len: 40 }); } } }
     for (const it of out) { const p = it.pts ? it.pts[0] : [it.x, it.y, it.z]; it.ax = p[0]; it.az = p[2]; }
