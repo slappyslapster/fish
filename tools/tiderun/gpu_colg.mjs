@@ -41,7 +41,7 @@ for (let k = 0; k < 60 && !ws; k++) { await sleep(300); try { const l = await (a
 const sock = new WebSocket(ws); await new Promise(r => sock.onopen = r); let id = 0; const pend = new Map(); sock.onmessage = m => { const d = JSON.parse(m.data); if (pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
 const ev = e => new Promise(r => { const i = ++id; pend.set(i, r); sock.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: e, returnByValue: true } })); });
 let out = ''; for (let k = 0; k < 400; k++) { await sleep(1000); const r = await ev("document.getElementById('o').textContent"); out = r.result && r.result.result ? r.result.result.value : ''; if (/^(RESULT|ERROR)/.test(out)) break; }
-ch.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); console.log(out);
+ch.kill("SIGKILL"); await sleep(500); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch (e) {} console.log(out);
 const res = out.startsWith('RESULT') ? JSON.parse(out.slice(7)) : null, ok = res && res.noRoadBitDiffs === 0 && res.roadMaxAbsDh < .05 && res.fogBitDiffs0 === 0 && res.fogDiffs05 > 0;
 console.log(res ? `(a) no road: ${res.noRoadBitDiffs}/${res.noRoadPoints} points differ from the pre-road renderer (bitwise)\n(b) road: GPU colG vs road.js colR max |Δh| ${res.roadMaxAbsDh.toExponential(2)} m over ${res.roadPoints} points\n(c) fog(): ${res.fogBitDiffs0}/${res.fogVals} values differ from the old renderer at dusk strength 0 (bitwise); at strength .5, ${res.fogDiffs05} differ` : 'no result');
 console.log(ok ? 'PASS' : 'FAIL'); process.exit(ok ? 0 : 1);

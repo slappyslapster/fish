@@ -122,8 +122,8 @@ var rd=1.-abs(fbm(vec3f(q*.0024,sd+11.),3)*2.);h+=P2.z*smoothstep(.85,.98,rd)*(.
 if(P2.w>0.){let hh=(h-tb.x)/6.;let th=tb.x+(floor(hh)+smoothstep(.3,.7,fract(hh)))*6.;h=mix(h,th,P2.w);}
 var fw=false;var fv=0.;for(var i=5;i<20;i++){let r=sp.reg[i];if(r.z>0.){let w=1.-smoothstep(r.z*.75,r.z*1.4,distance(q,r.xy));if(w>0.){if(!fw){fw=true;fv=1.5*fbm(vec3f(q*.03,sd),2);}h=mix(h,tb.x+fv,w);}}}
 var cw4=P3.w;if(RP.x>0.){var pt=RP.y+1.5*fbm(vec3f(q*.02,sd+71.),3);if(RP.z>0.){pt=mix(pt,-24.,1.-smoothstep(7.,12.,length(vec2f(RQ.y-RP.z,RQ.z))));}h=mix(h,pt,RP.x);cn*=1.-RP.x;rd*=1.-RP.x;cw4=mix(cw4,.6,RP.x);KT=mix(KT,.9,RP.x);}
-let ni=i32(sp.cvn.z);for(var i=0;i<ni;i++){let I=sp.isl[i];let r=distance(q,I.xy);if(r<I.z*1.6){let w=fbm(vec3f(q*.006,sd+61.),3);let t=clamp(1.-r/(I.z*(1.+.5*w)),0.,1.);
- let rid=1.-abs(fbm(vec3f(q*.017,sd+67.),3)*2.);let hb=select(tb.x,min(h,tb.x),RD);let hp=hb+(-15.-hb)*smoothstep(0.,.55,t)+(I.w+15.)*smoothstep(.5,.6,t)+16.*t*(1.-t)*(rid-.45);h=max(h,hp);}}
+let ni=i32(sp.cvn.z);let h0=min(h,tb.x);for(var i=0;i<ni;i++){let I=sp.isl[i];let r=distance(q,I.xy);if(r<I.z*1.6){let w=fbm(vec3f(q*.006,sd+61.),3);let t=clamp(1.-r/(I.z*(1.+.5*w)),0.,1.);
+ let rid=1.-abs(fbm(vec3f(q*.017,sd+67.),3)*2.);let hb=select(tb.x,h0,RD);let hp=hb+(-15.-hb)*smoothstep(0.,.55,t)+(I.w+15.)*smoothstep(.5,.6,t)+16.*t*(1.-t)*(rid-.45);h=max(h,hp);}}
 return vec4f(h,cn,rd,cw4);}
 fn PLI(k:u32)->i32{let w=pp.pl[k>>3u][(k>>1u)&3u];return i32((w>>((k&1u)*16u))&0xffffu);}
 var<private> ETH:f32=1.;

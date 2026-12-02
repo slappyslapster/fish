@@ -5,7 +5,7 @@
 var ROAD = (() => {
   const SPC = 60, NN = 64, NS = 20, CW = 600, PT = -13, SPK = .3, TA = 26 * Math.PI / 180, RV = 45;  // node spacing, table capacity, cell, plateau top, stalactite cap (× radius), ramp slope, vertical-arc radius
   const PMIN = PT - 1.3125 - .315 - .05, ROOF = PMIN - 4.3;  // plateau's guaranteed lowest top (bounded top noise + surface noise), highest allowed cave roof
-  const BEATS = ['rest', 'build', 'peakA', 'rest2', 'peakB'], TB = [[10, 22, 24, 8, 25], [12, 24, 28, 10, 32], [12, 26, 34, 10, 42]];  // seconds per beat: zone 1, zone 2, zone 3+
+  const BEATS = ['rest', 'build', 'peakA', 'rest2', 'peakB'], TB = [[10, 22, 24, 8, 25], [12, 24, 28, 10, 32], [12, 26, 34, 10, 42]];  // seconds per beat (zone 1, 2, 3+) at an along-road pace of 0.4·(15 + 0.125·nExp): the steady bot makes ~6.7 m/s along the road (it weaves for fish)
   // biome terrain: P2 = [hills, noise canyons, ridges, terraces], P3 = [kelp threshold (renderer kelp placement; lower = denser, .9 = none), roughness, base offset, crag]; N2/N3 = the neutral plain off the road
   const BIO = { open: [[.45, 0, 0, 0], [-.35, .5, 7, .7]], kelp: [[.4, 0, 0, 0], [-.6, .6, 5, .7]], spires: [[.7, 0, 3, 0], [.35, .8, 0, .9]], arches: [[.6, 0, 2, .25], [.35, .7, 0, 1]], isles: [[.8, 0, 5, 0], [.35, .9, -2, 1]],
     canyon: [[.6, 0, 0, 0], [.4, .8, 0, 1.2]], islands: [[.5, 0, 0, 0], [.3, .6, -3, .8]], cave: [[.4, 0, 0, 0], [.9, .6, -9, .8]] }, N2 = [.8, 0, 4, 0], N3 = [.2, .8, 0, .9];
@@ -52,13 +52,13 @@ var ROAD = (() => {
     const A = ND[bi], B = ND[bi + 1]; return { d: bd, s: A.s + (B.s - A.s) * bt, u: bu, dir: bT, i: bi }; }
 
   // ---------------------------------------------------------------- the beat table: rest -> build -> peakA -> rest2 -> peakB (cave), one zone per cycle, lengths from time × pace
-  function mkSeg(i) { needS((i ? SG[i - 1].s1 : 0) + 1500); const c = i / 5 | 0, b = i % 5, zone = c + 1, nE = nExp(zone), rt = rtExp(nE), R = rng(2, i), pace = .55 * (15 + .125 * nE), L = TB[Math.min(zone - 1, 2)][b] * pace, s0 = i ? SG[i - 1].s1 : 0;
+  function mkSeg(i) { needS((i ? SG[i - 1].s1 : 0) + 1500); const c = i / 5 | 0, b = i % 5, zone = c + 1, nE = nExp(zone), rt = rtExp(nE), R = rng(2, i), pace = .4 * (15 + .125 * nE), L = TB[Math.min(zone - 1, 2)][b] * pace, s0 = i ? SG[i - 1].s1 : 0;
     let biome = 'open'; if (b === 0) biome = i && R() < .4 ? 'kelp' : 'open'; else if (b === 1) { const o = ['spires', 'arches', 'isles'].filter(v => !(i >= 5 && SG[i - 5].biome === v)); biome = o[R() * o.length | 0]; } else if (b === 2) biome = i === 2 || R() < .62 ? 'canyon' : 'islands'; else if (b === 4) biome = 'cave';
     const S = { i, s0, s1: s0 + L, t0: i ? s0 : -2000, L, pace, beat: BEATS[b], biome, zone, nExp: nE, Rt: rt, kind: biome === 'canyon' ? 1 : biome === 'cave' ? 2 : 0, P2: BIO[biome][0], P3: BIO[biome][1], S3: [0, 0, 0, 0], PT: 0, pc: null, sp: null };
     if (S.kind === 1) { S.W = rt + 7; S.A = .3; S.S3 = [0, S.W, S.A, 22]; }
     SG.push(S);
     if (S.kind === 2) caveLay(S);
-    if (biome === 'islands') { const r = rng(6, i), n = 3; S.isl = []; for (let k = 0; k < n; k++) { const Ri = 55 + r() * 20, s = s0 + 90 + k * (L - 180) / (n - 1), u = (k % 2 ? 1 : -1) * (1.25 * Ri + rt + 6), w = W(s, u); S.isl.push([w[0], w[1], Ri, 5 + r() * 8, s, u]); } }
+    if (biome === 'islands') { const r = rng(6, i), n = clp(Math.floor((L - 120) / 140) + 1, 1, 3); S.isl = []; for (let k = 0; k < n; k++) { const Ri = 55 + r() * 20, s = n > 1 ? s0 + 60 + k * (L - 120) / (n - 1) : s0 + L / 2, u = (k % 2 ? 1 : -1) * (1.25 * Ri + rt + 6), w = W(s, u); S.isl.push([w[0], w[1], Ri, 5 + r() * 8, s, u]); } }
     return S; }
   function segS(s) { while (!SG.length || SG[SG.length - 1].s1 <= s) mkSeg(SG.length); let lo = 0, hi = SG.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (SG[m].s1 > s) hi = m; else lo = m + 1; } return SG[lo]; }
   const segI = i => { while (SG.length <= i) mkSeg(SG.length); return SG[i]; };
@@ -79,8 +79,8 @@ var ROAD = (() => {
     if (P2[3] > 0) { const hh = (h - FL) / 6, th = FL + (Math.floor(hh) + sst(.3, .7, hh - Math.floor(hh))) * 6; h = mix(h, th, P2[3]); }
     let crag = P3[3];
     if (RP[0] > 0) { let pt = RP[1] + 1.5 * fbm(x * .02, z * .02, sd + 71, 3); if (RP[2] > 0) { const hw = 1 - sst(7, 12, Math.hypot(s - RP[2], u)); pt = mix(pt, -24, hw); } h = mix(h, pt, RP[0]); cn *= 1 - RP[0]; rd *= 1 - RP[0]; crag = mix(crag, .6, RP[0]); }
-    for (let i = Math.max(0, S0.i - 2); i <= S0.i + 2; i++) { const S = segI(i); if (!S.isl) continue; for (const I of S.isl) { const r = Math.hypot(x - I[0], z - I[1]); if (r >= I[2] * 1.6) continue; const w = fbm(x * .006, z * .006, sd + 61, 3), t = clp(1 - r / (I[2] * (1 + .5 * w)), 0, 1), rid = 1 - Math.abs(fbm(x * .017, z * .017, sd + 67, 3) * 2);
-      h = Math.max(h, Math.min(h, FL) + (-15 - Math.min(h, FL)) * sst(0, .55, t) + (I[3] + 15) * sst(.5, .6, t) + 16 * t * (1 - t) * (rid - .45)); } }
+    const h0 = Math.min(h, FL); for (let i = Math.max(0, S0.i - 2); i <= S0.i + 2; i++) { const S = segI(i); if (!S.isl) continue; for (const I of S.isl) { const r = Math.hypot(x - I[0], z - I[1]); if (r >= I[2] * 1.6) continue; const w = fbm(x * .006, z * .006, sd + 61, 3), t = clp(1 - r / (I[2] * (1 + .5 * w)), 0, 1), rid = 1 - Math.abs(fbm(x * .017, z * .017, sd + 67, 3) * 2);
+      h = Math.max(h, h0 + (-15 - h0) * sst(0, .55, t) + (I[3] + 15) * sst(.5, .6, t) + 16 * t * (1 - t) * (rid - .45)); } }
     return { h, cn, rd, crag, wp: RP[0], sky: RP[2] > 0 && Math.hypot(s - RP[2], u) < 13, s, u, d }; }
   // lowest the rock surface can be at x,z: the surface-net noise of sdG3 displaces it by at most 2·(1.2·crag·0.875·S + 0.35·crag·0.75)
   const topMin = (x, z, c) => { c = c || colR(x, z); return c.h - 2 * (1.2 * c.crag * .875 * sst(.75, .9, Math.max(c.cn, c.rd)) + .35 * c.crag * .75) - .05; };
@@ -132,10 +132,10 @@ var ROAD = (() => {
   function pieces(S) { if (S.pc) return S.pc; const r = rng(3, S.i), rt = S.Rt, out = []; const dir = s => { const f = fr(s); return Math.atan2(f.tx, f.tz); };
     const spire = (s, u, top0, rr, lean) => { const w = W(s, u), h = fl(w[0], w[1]); out.push({ k: 5, x: w[0], y: 0, z: w[1], b0: Math.min(-4, h + top0), b1: rr, b2: lean, yaw: 0, s, u, rad: rr + Math.abs(lean) }); };
     const arch = (s, u, Ra, tb) => { const w = W(s, u), h = fl(w[0], w[1]), y = h + Ra * .45; out.push({ k: 4, x: w[0], y, z: w[1], b0: Ra, b1: tb, b2: 0, yaw: dir(s), s, u, rad: Ra + tb, eye: (h + y + Ra - tb) / 2, h }); };
-    if (S.biome === 'spires') for (const [s, u] of poisson(r, S.s0 + 70, S.s1 - 60, 9, 60, 2 * rt + 2 * 2.8 + 4 + 7, 260)) spire(s, u, 14 + r() * 16, 1.6 + r() * 1.2, (r() - .5) * 4);
-    if (S.biome === 'arches') for (let s = S.s0 + 78; s < S.s1 - 70; s += Math.max(2.6 * rt, 50) + r() * 15) arch(s, (r() - .5) * 8, 11 + r() * 3, 1.5 + r() * .6);
-    if (S.biome === 'isles') for (const [s, u] of poisson(r, S.s0 + 75, S.s1 - 60, 14, 55, 2 * rt + 2 * 8 + 7, 200)) { const w = W(s, u), h = fl(w[0], w[1]); out.push({ k: 2, x: w[0], y: Math.min(-14, h + 10 + r() * 10), z: w[1], b0: 5 + r() * 3, b1: 2.5 + r() * 1.5, b2: 5 + r() * 3, yaw: r() * 3, s, u, rad: 9.5 }); }
-    if (S.biome === 'canyon') { let k = 0; for (let s = S.s0 + 70; s < S.s1 - 80; s += 3 * rt + 10 + r() * 8, k++) { const m = mvC(S, s);  // pillar slalom down the canyon, an arch across it every third slot
+    if (S.biome === 'spires') for (const [s, u] of poisson(r, S.s0 + 70, S.s1 - 15, 9, 60, 2 * rt + 2 * 2.8 + 4 + 7, 260)) spire(s, u, 14 + r() * 16, 1.6 + r() * 1.2, (r() - .5) * 4);
+    if (S.biome === 'arches') for (let s = S.s0 + 78; s < S.s1 - 20; s += Math.max(2.6 * rt, 50) + r() * 15) arch(s, (r() - .5) * 8, 11 + r() * 3, 1.5 + r() * .6);
+    if (S.biome === 'isles') for (const [s, u] of poisson(r, S.s0 + 75, S.s1 - 15, 14, 55, 2 * rt + 2 * 8 + 7, 200)) { const w = W(s, u), h = fl(w[0], w[1]); out.push({ k: 2, x: w[0], y: Math.min(-14, h + 10 + r() * 10), z: w[1], b0: 5 + r() * 3, b1: 2.5 + r() * 1.5, b2: 5 + r() * 3, yaw: r() * 3, s, u, rad: 9.5 }); }
+    if (S.biome === 'canyon') { let k = 0; for (let s = S.s0 + 25; s < S.s1 - 80; s += 3 * rt + 10 + r() * 8, k++) { const m = mvC(S, s);  // pillar slalom down the canyon, an arch across it every third slot
       if (k % 3 === 2) arch(s, m, 12, 1.6); else spire(s, m + (k % 2 ? 1 : -1) * (S.W - 4), 20 + r() * 4, 2.2 + r(), 0); } }
     return S.pc = out; }
 
@@ -152,7 +152,8 @@ var ROAD = (() => {
     const fy = (o, lo = -40, hi = -12) => (x, zz) => clp(fl(x, zz) + o, lo, hi);
     // an open-water ring on the racing line, nudged sideways off any set piece (inside a cave: on the gallery)
     const openRing = (s, m = 1, rad = 5) => { if (S.kind === 2) { const C = S.cave; if (s > C.sIn - 30 && s < C.sIn) s = C.sIn - 30; if (s > C.sOut && s < C.sOut + 30) s = C.sOut + 30;
-        if (s >= C.sIn && s <= C.sOut) { const p = cen(s), q = cen(s + 2), l = Math.hypot(q.x - p.x, q.z - p.z) || 1; out.push({ k: 'ring', x: p.x, y: p.y, z: p.z, nx: (q.x - p.x) / l, nz: (q.z - p.z) / l, rad, m, s, cave: 1 }); return; } }
+        if (s >= C.sIn && s <= C.sOut) { const yl = Math.min(...C.route.map(p => p[1])) + 2; for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 8, -8, 10, -10]) { const s2 = s + k * 10; if (s2 > C.sIn && s2 < C.sOut && cen(s2).y < yl) { s = s2; break; } }  // on the level gallery, never in a ramp
+          const p = cen(s), q = cen(s + 2), l = Math.hypot(q.x - p.x, q.z - p.z) || 1; out.push({ k: 'ring', x: p.x, y: p.y, z: p.z, nx: (q.x - p.x) / l, nz: (q.z - p.z) / l, rad, m, s, cave: 1 }); return; } }
       const P = segS(s); for (const du of [0, 6, -6, 12, -12, 20, -20, 30, -30]) { const u = (P.kind === 1 ? mvC(P, s) : 0) + du, w = W(s, u), y = P.kind === 1 ? FL + 7 : clp(fl(w[0], w[1]) + 10, -36, -12); if (hardNear(P, w[0], y, w[1]) >= 7) { ring(s, u, y, m, rad); return; } } };
     if (b === 0 || b === 3) { // rest: wide open, dense fish fields, a white ring (at s = 150 on the first beat, clear of the starter line); a whale-ring marker after each peak
       const span = Math.max(S.s1 - sa - 30, 40); for (let k = 0; k < 4; k++) { const sA = sa + 10 + k * span / 4, u0 = (r() - .5) * 60, p = r(), o = 6 + r() * 6;
@@ -162,7 +163,7 @@ var ROAD = (() => {
     else if (S.kind === 0 && b === 1) { // build: slalom strings through the gaps (arch eyes in an arch field), a ring mid-beat, the golden shoal at the end
       if (S.biome === 'arches') for (const p of pieces(S)) fish(p.s - 14, p.s + 14, 11, () => p.u, () => p.eye);
       else for (let s = S.s0 + 30; s < S.s1 - 100; s += 70) { const ph = r() * 6.28; fish(s, s + 38, 14, t => 7 * Math.sin(t * 6.283 + ph), fy(S.biome === 'isles' ? 6 : 8)); }
-      openRing((S.s0 + S.s1) / 2);
+      if ((S.s0 + S.s1) / 2 > 210) openRing((S.s0 + S.s1) / 2);  // (the first build beat already has the s = 150 ring)
       fish(S.s1 - 52, S.s1 - 8, 18, t => 3 * Math.sin(t * 12.57), (x, zz, t) => clp(fl(x, zz) + 9 + 2 * Math.sin(t * 6.283), -36, -12), { gold: 1 }); }
     else if (S.biome === 'canyon') { // pillar slalom: the fish line swings away from each pillar; gold rings in the arches and at the exit
       const pc = pieces(S), yC = FL - 2 + 8; for (let s = S.s0 + 40; s < S.s1 - 60; s += 48) fish(s, s + 45, 16, (t, ss) => { let u = mvC(S, ss); for (const p of pc) if (p.k === 5 && Math.abs(p.s - ss) < 1.6 * rt) u -= Math.sign(p.u - mvC(S, p.s)) * (S.W * .45) * (1 - Math.abs(p.s - ss) / (1.6 * rt)); return u; }, () => yC);
