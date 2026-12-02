@@ -3,7 +3,7 @@
 // Cloud merge (metaCloud): RUNMETA.merge(m.run, c.run) — n/done/sdObj/gifts max, perks per key max, seen union, best/avg per key max; obj: the side with more runs wins, same run count merges per id (max p, done if either).
 // Gift flow: a gift is EARNED at a cash-in (every 3rd in zone 1, 4th in zone 2, then every 5th; run 1 also earns one after 40 s of play); wantOffer()/pending() report it and ls.js calls offer(done) when the next rest beat starts.
 // Hazard counters for hazards.js: nipBlock = 1: Dusk Lantern, inside the Dusk Front the light drains ×1 instead of ×2, sandProof = 1: sandfalls scatter no fish (new key), currentRide = push multiplier when swimming WITH a current (1..2), inkSight = 1: fish stay visible in the murk and it dims the light half as fast,
-//   urchinProof = 1: urchins graze, never take fish, geyserSurf = 1: a vent pulse lifts you without shaking fish loose. Extra MOD keys (optional, contract additions): windTail (second wind needs a tail of this many, 5 or 3), restLight (light multiplier for rest-beat rings).
+//   urchinProof = 1: urchins graze, never take fish, geyserSurf = 1: a vent pulse lifts you without shaking fish loose. Extra MOD keys (optional, contract additions): windTail (Last light needs a tail of this many, 5 or 3), restLight (light multiplier for rest-beat rings).
 var RUNMETA = (() => {
   const MOD0 = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0, sandProof: 0, windTail: 5, restLight: 1 };
   const SV = d => `<svg class=ic viewBox="0 0 24 24" aria-hidden=true>${d}</svg>`;
@@ -20,14 +20,14 @@ var RUNMETA = (() => {
   // d(M) is the effect line for the NEXT stack, in felt terms. Hard caps on the totals (CAPS) hold whatever is picked: light per cash-in ≤ ×1.2, drain ≥ ×0.85, speed per fish ≤ ×1.15 (cave envelope)
   const CAPS = { lightPerCash: [1, 1.2], drain: [.85, 1], perFish: [1, 1.15], cdMul: [.5, 1], catchR: [1, 2], ringMag: [1, 2.6], ringRad: [1, 1.85], looseWin: [1, 2.6], streakCap: [4, 6], graze2: [0, 2], currentRide: [1, 2] };
   const GIFTS = [
-    { id: 'net', n: 'Wide Net', r: 0, k: 'tail', ic: 'fish', cap: 2, m: [['catchR', .35]], d: M => `Catch fish from 35% farther: your glow ring widens ${f1(3.3 * M.catchR)} → ${f1(3.3 * (M.catchR + .35))} m` },
-    { id: 'lantern', n: 'Lantern Heart', r: 0, k: 'light', ic: 'bulb', cap: 2, m: [['lightPerCash', .1]], d: M => `Every cash-in lifts your sun 10% higher (×${f1(M.lightPerCash)} → ×${f1(M.lightPerCash + .1)} light)` },
-    { id: 'ember', n: 'Slow Ember', r: 1, k: 'light', ic: 'flame', cap: 2, m: [['drain', -.075]], d: M => `Your sun sinks more slowly: the dark creeps in at ×${+(M.drain - .075).toFixed(3)} instead of ×${+M.drain.toFixed(3)}` },
+    { id: 'net', n: 'Wide Net', r: 0, k: 'tail', ic: 'fish', cap: 2, m: [['catchR', .35]], d: M => `Catch fish from 35% farther: your glow ring widens from ${f1(3.3 * M.catchR)} to ${f1(3.3 * (M.catchR + .35))} m` },
+    { id: 'lantern', n: 'Lantern Heart', r: 0, k: 'light', ic: 'bulb', cap: 2, m: [['lightPerCash', .1]], d: M => M.lightPerCash > 1 ? 'Every cash-in lifts your sun another 10% higher' : 'Every cash-in lifts your sun 10% higher' },
+    { id: 'ember', n: 'Slow Ember', r: 1, k: 'light', ic: 'flame', cap: 2, m: [['drain', -.075]], d: M => M.drain < 1 ? 'Your sun sinks another 7.5% more slowly' : 'Your sun sinks 7.5% more slowly' },
     { id: 'sun', n: 'Sun Pearl', r: 1, k: 'light', ic: 'pearl', cap: 2, m: [['RUN.light', 15]], d: () => '+15 s of light, right now: your sun jumps up' },
-    { id: 'magnet', n: 'Ring Magnet', r: 0, k: 'ring', ic: 'magnet', cap: 2, m: [['ringMag', .6]], d: M => `Rings tug you in 60% harder: line up from farther out (×${f1(M.ringMag)} → ×${f1(M.ringMag + .6)})` },
-    { id: 'wide', n: 'Wide Rings', r: 0, k: 'ring', ic: 'ring', cap: 2, m: [['ringRad', .3]], d: M => `New rings open 30% wider (×${f1(M.ringRad)} → ×${f1(M.ringRad + .3)})` },
-    { id: 'streak', n: 'Hot Streak', r: 1, k: 'ring', ic: 'star', cap: 1, m: [['streakCap', 2]], d: M => `Clean streaks climb to ×${f1(1 + .5 * (M.streakCap + 2))} instead of ×${f1(1 + .5 * M.streakCap)}` },
-    { id: 'bloom', n: 'Ring Bloom', r: 2, k: 'ring', ic: 'ring', cap: 1, m: [['ringMag', .4], ['ringRad', .25]], d: () => 'Rings open 25% wider AND tug you in 40% harder' },
+    { id: 'magnet', n: 'Ring Magnet', r: 0, k: 'ring', ic: 'magnet', cap: 2, m: [['ringMag', .6]], d: M => `Rings tug you in ${M.ringMag > 1 ? 'even ' : ''}harder: line up from farther out and they pull you through` },
+    { id: 'wide', n: 'Wide Rings', r: 0, k: 'ring', ic: 'ring', cap: 2, m: [['ringRad', .3]], d: M => `New rings open ${M.ringRad > 1 ? 'wider still' : '30% wider'}: easier to thread with a long tail` },
+    { id: 'streak', n: 'Hot Streak', r: 1, k: 'ring', ic: 'star', cap: 1, m: [['streakCap', 2]], d: M => `Clean streaks keep climbing, to a ×${f1(1 + .5 * (M.streakCap + 2))} bonus instead of ×${f1(1 + .5 * M.streakCap)}` },
+    { id: 'bloom', n: 'Ring Bloom', r: 2, k: 'ring', ic: 'ring', cap: 1, m: [['ringMag', .4], ['ringRad', .25]], d: () => 'Rings open 25% wider AND tug you in harder' },
     { id: 'graze', n: 'Rock Kisser', r: 1, k: 'tail', ic: 'wave', cap: 2, m: [['graze2', 1]], d: M => `Every graze hands you ${2 + M.graze2} fish instead of ${1 + M.graze2}` },
     { id: 'thick', n: 'Thick Tail', r: 2, k: 'tail', ic: 'scissors', cap: 1, m: [['cutHalf', 1]], d: () => 'A cut shakes loose only half the fish behind it' },
     { id: 'scatter', n: 'Slow Scatter', r: 0, k: 'tail', ic: 'fish', cap: 2, m: [['looseWin', .6]], d: M => `Loose fish linger and blink for ${f1(2.5 * (M.looseWin + .6))} s instead of ${f1(2.5 * M.looseWin)} s: sweep them back` },
@@ -35,7 +35,7 @@ var RUNMETA = (() => {
     { id: 'shell', n: 'Quick Shell', r: 1, k: 'swim', ic: 'shell', cap: 2, sw: 1, m: [['cdMul', -.25]], d: M => `Your shell recharges in ${f1(25 * (M.cdMul - .25))} s instead of ${f1(25 * M.cdMul)} s` },
     { id: 'fins', n: 'Quick Fins', r: 1, k: 'swim', ic: 'bolt', cap: 2, sw: 2, m: [['cdMul', -.25]], d: M => `DASH recharges in ${f1(5 * (M.cdMul - .25))} s instead of ${f1(5 * M.cdMul)} s` },
     { id: 'dusk', n: 'Dusk Lantern', r: 1, k: 'guard', ic: 'bulb', cap: 1, hz: 'dusk', m: [['nipBlock', 1]], d: () => 'Your lantern holds back the Dusk Front: inside it your sun sinks no faster than in open water' },
-    { id: 'rider', n: 'Tide Rider', r: 0, k: 'guard', ic: 'wave', cap: 2, hz: 'current', m: [['currentRide', .5]], d: M => `Currents carry you ${pct(M.currentRide - .5)} faster when you swim with them` },
+    { id: 'rider', n: 'Tide Rider', r: 0, k: 'guard', ic: 'wave', cap: 2, hz: 'current', m: [['currentRide', .5]], d: M => M.currentRide > 1 ? 'Currents fling you along even faster when you swim with them' : 'Currents carry you 50% faster when you swim with them' },
     { id: 'murk', n: 'Murk Lantern', r: 1, k: 'guard', ic: 'eye', cap: 1, hz: 'ink', m: [['inkSight', 1]], d: () => 'Your glow lights the murk: fish inside stay visible, and it dims you half as fast' },
     { id: 'spine', n: 'Spine Skimmer', r: 1, k: 'guard', ic: 'shell', cap: 1, hz: 'urchin', m: [['urchinProof', 1]], d: () => 'Urchin spines slide off: urchins graze you for a free fish instead of taking any' },
     { id: 'updraft', n: 'Updraft Rider', r: 0, k: 'guard', ic: 'up', cap: 1, hz: 'geyser', m: [['geyserSurf', 1]], d: () => 'Vent pulses lift you high without shaking a single fish loose' },
@@ -48,7 +48,7 @@ var RUNMETA = (() => {
     { id: 'fish', k: 'fish', m: 's', g: 50, rw: 30, t: 'Catch # glowfish', ic: 'fish' }, { id: 'cash', k: 'cash', m: 's', g: 8, rw: 30, t: 'Cash in # times', ic: 'ring' },
     { id: 'graze', k: 'graze', m: 's', g: 6, rw: 30, t: 'Graze rock # times', ic: 'wave' }, { id: 'gold', k: 'gold', m: 's', g: 3, rw: 35, t: 'Cash in at # gold rings', ic: 'ring' },
     { id: 'gift', k: 'gift', m: 's', g: 4, rw: 30, t: 'Take # Tide Gifts', ic: 'gift' }, { id: 'km', k: 'm', m: 's', g: 2500, rw: 35, t: 'Swim # in all', ic: 'map', u: 'm' },
-    { id: 'wind', k: 'second', m: 's', g: 3, rw: 35, t: 'Catch # second winds', ic: 'bulb' },
+    { id: 'wind', k: 'second', m: 's', g: 3, rw: 35, t: 'Get # Last lights', ic: 'bulb' },
     { id: 'hzj', k: 'h_jelly', m: 's', g: 4, rw: 40, t: 'Slip through # jelly blooms', ic: 'wave', hz: 'jelly' }, { id: 'hzc', k: 'h_current', m: 's', g: 4, rw: 35, t: 'Ride out # rip currents', ic: 'wave', hz: 'current' },
     { id: 'hzg', k: 'h_geyser', m: 's', g: 5, rw: 35, t: 'Pass # vent geysers', ic: 'up', hz: 'geyser' }, { id: 'hzn', k: 'h_dusk', m: 's', g: 3, rw: 45, t: 'Outswim # Dusk Fronts', ic: 'bulb', hz: 'dusk' }, { id: 'hzs', k: 'h_sand', m: 's', g: 4, rw: 35, t: 'Slip through # sandfalls', ic: 'wave', hz: 'sand' },
     { id: 'hzi', k: 'h_ink', m: 's', g: 4, rw: 35, t: 'Cross # murk clouds', ic: 'eye', hz: 'ink' }, { id: 'hzu', k: 'h_urchin', m: 's', g: 5, rw: 35, t: 'Skim past # urchin beds', ic: 'shell', hz: 'urchin' },
@@ -63,7 +63,7 @@ var RUNMETA = (() => {
   const PERKS = [
     { id: 'light', n: 'Deep Glow', s: '+10 s light', ic: 'bulb', c: [30, 60, 100], d: l => `Start every run with ${10 * (l + 1)} s more light` },
     { id: 'ring', n: 'Rest Rings', s: '+10% rest-ring light', ic: 'ring', c: [40, 80], d: l => `Rings on calm stretches give ${10 * (l + 1)}% more light` },
-    { id: 'wind', n: 'Last Ember', s: 'second wind at 3 fish', ic: 'flame', c: [60], d: () => 'Second wind saves you with a tail of 3 or more (not 5)' },
+    { id: 'wind', n: 'Last Ember', s: 'Last light at 3 fish', ic: 'flame', c: [60], d: () => 'Last light saves you with a tail of 3 or more (not 5)' },
     { id: 'reroll', n: 'Second Look', s: '+1 gift reroll', ic: 'swap', c: [70], d: () => 'One more reroll on every Tide Gift' },
     { id: 'gift', n: 'Tide Blessing', s: 'a free gift each run', ic: 'gift', c: [90], d: () => 'Start every run with a random common Tide Gift' }];
   const PD = {}; for (const p of PERKS) PD[p.id] = p;
