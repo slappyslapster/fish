@@ -1,0 +1,11 @@
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import fs from 'fs';
+const src=fs.readFileSync(process.argv[2],'utf8');
+const S={};for(const m of src.matchAll(/const (S_[A-Z]+)=\/\*wgsl\*\/`([^`]*)`/g))S[m[1]]=m[2].split("CAPV").join("24576u");
+const combos={GEN:'S_U+S_N+S_GEN',FC:'S_U+S_N+S_B+S_FC',CA:'S_U+S_N+S_CA',LOG:'S_U+S_LOG',M:'S_U+S_B+S_N+S_L+S_M',P:'S_U+S_B+S_N+S_L+S_P',F:'S_U+S_B+S_N+S_L+S_F',W:'S_U+S_B+S_N+S_L+S_W',PO:'S_U+S_B+S_N+S_L+S_PO'};
+const mods={};for(const k in combos)mods[k]=combos[k].split('+').map(x=>S[x]).join('');
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader']});
+const p=await b.newPage();await p.goto('file:///home/claude/tools/blank.html');
+const r=await p.evaluate(async mods=>{const a=await navigator.gpu.requestAdapter();const d=await a.requestDevice();const out=[];
+for(const k in mods){const m=d.createShaderModule({code:mods[k]});const i=await m.getCompilationInfo();for(const x of i.messages){const line=mods[k].split('\n')[x.lineNum-1]||'';out.push(`${k} ${x.type} ${x.lineNum}:${x.linePos} ${x.message}\n   ${line.slice(Math.max(0,x.linePos-60),x.linePos+40)}`)}}return out},mods);
+console.log(r.length?r.join('\n'):'ALL SHADERS OK');await b.close();

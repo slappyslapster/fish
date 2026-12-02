@@ -1,0 +1,11 @@
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader']});
+const p=await b.newPage({viewport:{width:640,height:360}});
+p.on('console',m=>console.log('[c]',m.type(),m.text().slice(0,300)));
+p.on('pageerror',e=>console.log('[pe]',e.message,(e.stack||'').slice(0,300)));
+await p.goto('file:///home/claude/dist/stream_mob.html?compat&debug');
+const t0=Date.now();
+await p.waitForFunction(()=>window.__ready,null,{timeout:+process.argv[2]||300000,polling:1000}).catch(e=>console.log('timeout'));
+console.log('ready after',(Date.now()-t0)/1000);
+await p.screenshot({path:'/tmp/ls_menu.png'});
+await b.close();

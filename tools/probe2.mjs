@@ -1,0 +1,11 @@
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader','--ignore-gpu-blocklist']});
+const p=await b.newPage({viewport:{width:640,height:360}});
+p.on('console',m=>{const t=m.text();if(!/PROG/.test(t))console.log('[c]',t.slice(0,300))});p.on('pageerror',e=>console.log('[pe]',e.message));
+await p.goto('file:///home/claude/src/index.src.html?cap&w=640&h=360&lod=4&dbg=255');
+await p.waitForFunction(()=>window.__ready,null,{timeout:300000,polling:1000});
+console.log('ready');await p.waitForTimeout(5000);console.log('after 5s');
+console.log(await p.evaluate(async()=>{const d=window.__dev;const e=d.createCommandEncoder();d.queue.submit([e.finish()]);await d.queue.onSubmittedWorkDone();return 'empty ok'}));
+console.log(await p.evaluate(async()=>{const d=window.__dev;const e=d.createCommandEncoder();const v=window.__ctx.getCurrentTexture().createView();const r=e.beginRenderPass({colorAttachments:[{view:v,loadOp:'clear',storeOp:'store',clearValue:[0,0,1,1]}]});r.end();d.queue.submit([e.finish()]);await d.queue.onSubmittedWorkDone();return 'canvas ok'}));
+console.log(await p.evaluate(()=>window.R(10,0,-27,-14,0,0,640,360).then(()=>'ok',e=>'err '+e)));
+await p.waitForTimeout(3000);await b.close();

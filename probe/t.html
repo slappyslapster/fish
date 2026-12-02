@@ -1,0 +1,3 @@
+<script>
+(async()=>{const a=await navigator.gpu?.requestAdapter();document.title=a?('OK '+(a.info?.vendor||'')+' '+(a.info?.architecture||'')+' '+(a.info?.description||'')+' ts='+a.features.has('timestamp-query')):'NOGPU '+!!navigator.gpu;})();
+</script>

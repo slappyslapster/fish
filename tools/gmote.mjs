@@ -1,0 +1,10 @@
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader']});
+const p=await b.newPage({viewport:{width:640,height:360}});p.on('pageerror',e=>console.log('[pe]',e.message));
+await p.goto('file:///home/claude/dist/game.html?compat&debug&lod=4');
+await p.waitForFunction(()=>window.__ready,null,{timeout:900000,polling:1000});
+await p.click('#mplay');await p.waitForTimeout(500);await p.click('#cb button');
+const info=await p.evaluate(()=>{const {G,cam}=__dbg;const m=[...G.mo.slice(0,8)];const x=m[0]-4,y=m[1]+1,z=m[2]-6;cam.p[0]=x;cam.p[1]=y;cam.p[2]=z;cam.yaw=Math.atan2(m[0]-x,m[2]-z);cam.pitch=-.15;return m});
+console.log(info);
+await p.waitForTimeout(15000);await p.screenshot({path:'/tmp/gm.png'});
+console.log(JSON.stringify(await p.evaluate(()=>gameState())));await b.close();

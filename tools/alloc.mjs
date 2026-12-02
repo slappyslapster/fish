@@ -1,0 +1,23 @@
+// Runs the real frame loop (offscreen target) and samples JS heap allocations via CDP.
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader']});
+const p=await b.newPage({viewport:{width:320,height:180}});
+p.on('pageerror',e=>console.log('[pe]',e.message));
+await p.goto('file://'+process.argv[2]+'?cap&loop&w=256&h=144&lod=4');
+await p.waitForFunction(()=>window.__ready,null,{timeout:600000,polling:1000});
+await p.waitForFunction(()=>window.__fr()>30,null,{timeout:600000,polling:500});
+const s=await p.context().newCDPSession(p);
+await s.send('HeapProfiler.enable');
+const f0=await p.evaluate(()=>window.__fr());
+await s.send('HeapProfiler.startSampling',{samplingInterval:32});
+await p.waitForTimeout(+process.argv[3]||60000);
+const prof=await s.send('HeapProfiler.stopSampling');
+const f1=await p.evaluate(()=>window.__fr());
+const tot={};
+const walk=(n,stack)=>{const fn=n.callFrame.functionName||'(anon)';const url=(n.callFrame.url||'').split('/').pop();const st=[...stack,fn+'@'+url+':'+n.callFrame.lineNumber];
+ if(n.selfSize){const k=st.slice(-4).join(' < ');tot[k]=(tot[k]||0)+n.selfSize}for(const c of n.children)walk(c,st)};
+walk(prof.profile.head,[]);
+const frames=f1-f0;const rows=Object.entries(tot).sort((a,b)=>b[1]-a[1]);
+console.log('frames',frames,'sampled bytes total',rows.reduce((a,b)=>a+b[1],0),'per frame',(rows.reduce((a,b)=>a+b[1],0)/frames).toFixed(1));
+for(const [k,v] of rows.slice(0,25))console.log(v,k);
+await b.close();

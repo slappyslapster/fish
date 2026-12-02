@@ -1,0 +1,4 @@
+<canvas id=c width=64 height=64></canvas><script>
+(async()=>{try{const a=await navigator.gpu.requestAdapter();const d=await a.requestDevice();d.lost.then(i=>document.title='LOST '+i.message);
+const x=document.getElementById('c').getContext('webgpu');x.configure({device:d,format:navigator.gpu.getPreferredCanvasFormat()});
+const e=d.createCommandEncoder();const r=e.beginRenderPass({colorAttachments:[{view:x.getCurrentTexture().createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,1,1]}]});r.end();d.queue.submit([e.finish()]);await d.queue.onSubmittedWorkDone();await new Promise(r=>setTimeout(r,500));document.title=document.title||'OK'}catch(e){document.title='ERR '+e}})()</script>

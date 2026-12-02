@@ -1,0 +1,21 @@
+// Manta layer pair in frame-stepped mode: frame A with the posed swimmer + tail, frame B one tick later with them hidden.
+import {chromium} from 'playwright';import fs from 'fs';
+const [W,H,OUT]=[+process.env.W,+process.env.H,process.env.OUT];const S=JSON.parse(process.env.S);
+const b=await chromium.launch({channel:'chrome',headless:false,args:['--enable-unsafe-webgpu']});
+const p=await b.newPage({viewport:{width:W,height:H},deviceScaleFactor:1});
+p.on('pageerror',e=>console.log('[pe]',e.message));
+await p.addInitScript(()=>{localStorage.setItem('cs_set',JSON.stringify({q:2,music:0,sfx:0,sens:1,inv:0,gs:1,ft:0,free:1,tc:0}));localStorage.setItem('cs_profAuto',JSON.stringify({pick:'pc',ms:8,was:'pc'}));localStorage.setItem('cs_prog',JSON.stringify({unlocked:1,pearls:[0,0,0,0],best:[0,0,0,0],rings:[0,0,0],secrets:[0,0,0],rtot:[0,0,0],tutDone:1}));window.__go=1e9;});
+await p.goto('file:///Users/andrei/Documents/claudestuff/lumentide_project/dist/stream.html?compat&rec=24&debug');
+await p.waitForFunction(()=>window.__ready,null,{timeout:300000});
+await p.evaluate(()=>window.__dbg.startDive(0));
+await p.waitForFunction(()=>['intro','play'].includes(window.__dbg.G.st),null,{timeout:300000});
+const tick=async n=>{const n0=await p.evaluate(()=>window.__bn);await p.evaluate(n=>{window.__go=n},n);await p.waitForFunction(t=>window.__bn>=t,n0+n,{timeout:120000,polling:20});};
+const pose=hide=>p.evaluate(({s,hide})=>{const D=window.__dbg,G=D.G;G.x=s.pos[0];G.y=s.pos[1];G.z=s.pos[2];G.yaw=s.yaw;D.tailPose(34,s.bend);G.st='pause';G.flapPh=1.2;
+  const sy=Math.sin(G.yaw),cy=Math.cos(G.yaw),[f,r,u]=s.cam,cx=G.x+sy*f+cy*r,cyy=G.y+u,cz=G.z+cy*f-sy*r;const [lf,lr,lu]=s.look,tx=G.x+sy*lf+cy*lr,ty=G.y+lu,tz=G.z+cy*lf-sy*lr;
+  const dx=tx-cx,dy=ty-cyy,dz=tz-cz,l=Math.hypot(dx,dy,dz);window.__camOv={p:[cx,cyy,cz],yaw:Math.atan2(dx,dz),pitch:Math.asin(dy/l)};
+  if(hide){G.x+=3000;G.z+=3000;G.n=0;}document.querySelectorAll('#card,#hud,#hint,#tc,#pops,#lbls,#toast,#pause,.scr').forEach(e=>e.style.visibility='hidden');},{s:S,hide});
+await p.evaluate(()=>{window.__dbg.G.st='play';window.__go=0});
+await pose(0);await tick(30);
+const grab=async f=>{const d=await p.evaluate(()=>document.getElementById('c2').toDataURL('image/png'));fs.writeFileSync(f,Buffer.from(d.split(',')[1],'base64'));};
+await grab(OUT+'_0.png');await pose(1);await tick(1);await grab(OUT+'_1.png');
+console.log('ok');await Promise.race([b.close(),new Promise(r=>setTimeout(r,4000))]);process.exit(0);

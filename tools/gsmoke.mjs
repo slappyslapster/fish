@@ -1,0 +1,20 @@
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import fs from 'fs';
+const out='/home/claude/out/g1';fs.mkdirSync(out,{recursive:true});
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader','--autoplay-policy=no-user-gesture-required']});
+const p=await b.newPage({viewport:{width:640,height:360}});
+const seen=new Set();p.on('console',m=>{const t=m.text();if(seen.has(t.slice(0,80)))return;seen.add(t.slice(0,80));if(/error|WGSL|GPU|warn/i.test(t))console.log('[c]',t.slice(0,300))});
+p.on('pageerror',e=>console.log('[pe]',e.message));
+await p.goto('file:///home/claude/dist/game.html?compat&speed=4'+(process.argv[2]||''));
+await p.waitForFunction(()=>window.__ready,null,{timeout:900000,polling:1000});
+await p.waitForTimeout(4000);await p.screenshot({path:out+'/0menu.png'});
+await p.click('#mplay');await p.waitForTimeout(1500);await p.screenshot({path:out+'/1intro.png'});
+await p.click('#cb button');await p.waitForTimeout(1000);
+console.log(JSON.stringify(await p.evaluate(()=>gameState())));
+await p.keyboard.down('KeyW');
+for(let i=0;i<4;i++){await p.waitForTimeout(6000);await p.screenshot({path:out+'/2play'+i+'.png'});console.log(JSON.stringify(await p.evaluate(()=>gameState())));}
+await p.keyboard.up('KeyW');
+await p.keyboard.press('Space');await p.waitForTimeout(3000);await p.screenshot({path:out+'/3sing.png'});
+await p.keyboard.press('KeyP');await p.waitForTimeout(1500);await p.screenshot({path:out+'/4pause.png'});
+console.log(JSON.stringify(await p.evaluate(()=>gameState())));
+await b.close();

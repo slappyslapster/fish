@@ -1,0 +1,12 @@
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import fs from 'fs';
+const src=fs.readFileSync('/home/claude/src/index.src.html','utf8');
+const S={};for(const m of src.matchAll(/const (S_[A-Z]+)=\/\*wgsl\*\/`([^`]*)`/g))S[m[1]]=m[2].split("CAPV").join("24576u");
+const g=fs.readFileSync('/home/claude/game/cs.js','utf8');
+const MAXW=800,MAXT=140,MAXL=200,NR=40,MAXJ=40,NFI=MAXW+MAXT+MAXL,FI0=0,RI0=NFI*2,JB=RI0+NR*2,HB=JB+MAXJ*2,DB=HB+2,ND=8;
+let wg=g.match(/const WG = `([\s\S]*?)`;/)[1].replace(/\$\{([^}]*)\}/g,(_,e)=>String(eval(e)));
+const code=S.S_U+S.S_B+S.S_N+S.S_L+wg;
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader']});
+const p=await b.newPage();await p.goto('file:///home/claude/tools/blank.html');
+const r=await p.evaluate(async code=>{const a=await navigator.gpu.requestAdapter();const d=await a.requestDevice();const m=d.createShaderModule({code});const i=await m.getCompilationInfo();return i.messages.filter(x=>x.type=='error').map(x=>x.lineNum+':'+x.linePos+' '+x.message.slice(0,160)+' | '+code.split('\n')[x.lineNum-1].slice(Math.max(0,x.linePos-80),x.linePos+40))},code);
+console.log(r.length?r.join('\n'):'CS WGSL OK');await b.close();

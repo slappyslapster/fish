@@ -1,0 +1,10 @@
+import {chromium} from '/opt/npm-tools/node_modules/playwright/index.mjs';
+import fs from 'fs';
+const src=fs.readFileSync('/home/claude/src/stream.src.html','utf8');
+const S={};for(const m of src.matchAll(/const (S_[A-Z]+)=\/\*wgsl\*\/`([^`]*)`/g))S[m[1]]=m[2].split("CAPV").join("49152u");
+const mods={gen:S.S_U+S.S_N+S.S_GEN,fc:S.S_U+S.S_N+S.S_B+S.S_FC,f:S.S_U+S.S_B+S.S_N+S.S_L+S.S_F};
+const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--enable-unsafe-webgpu','--use-angle=swiftshader','--use-webgpu-adapter=swiftshader']});
+const p=await b.newPage();await p.goto('file:///home/claude/tools/blank.html');
+const r=await p.evaluate(async mods=>{const ad=await navigator.gpu.requestAdapter();const dev=await ad.requestDevice();const out={};for(const k in mods){const m=dev.createShaderModule({code:mods[k]});const i=await m.getCompilationInfo();out[k]=i.messages.map(x=>x.type+' '+x.lineNum+':'+x.linePos+' '+x.message).slice(0,8);
+ const lines=mods[k].split('\n');out[k+'_ctx']=i.messages.filter(x=>x.type=='error').slice(0,3).map(x=>lines[x.lineNum-1].slice(Math.max(0,x.linePos-80),x.linePos+60));}return out},mods);
+console.log(JSON.stringify(r,null,1));await b.close();
