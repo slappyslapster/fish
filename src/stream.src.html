@@ -85,16 +85,16 @@ fn sdCap(p:vec3f,a:vec3f,b:vec3f,r:f32)->f32{let pa=p-a;let ba=b-a;let h=clamp(d
 // game map: an open seabed (hills, dunes, canyon channels, rock ridges) with placed mesas, spires, arches and carved grottos
 fn lane(xz:vec2f)->vec4f{return vec4f(1e3,0.,0.,0.);}
 var<private> KT:f32=0.;var<private> LMM:u32=0u;var<private> CVO:bool=false;var<private> CAT:vec3f;var<private> CAB:vec3f;
-fn caveD(p:vec3f)->vec3f{let ns=i32(sp.cvn.y);var dc=1e3;var bc=vec3f(0.);var br=1.;var inS=false;
+fn caveD(p:vec3f)->vec3f{let ns=i32(sp.cvn.y);var dc=1e3;var bc=vec3f(0.);var br=1.;var inS=false;var gz=false;var rp=false;
 for(var s=0;s<ns;s++){let hv=sp.cvh[s];if(distance(p,hv.xyz)>=hv.w){continue;}inS=true;let rg=sp.cvr[s];
 for(var i=i32(rg.x);i<i32(rg.x+rg.y);i++){let A=sp.cav[i*2];let B=sp.cav[i*2+1];let pa=p-A.xyz;let ba=B.xyz-A.xyz;let h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);let c=A.xyz+ba*h;var e=0.;var r=0.;
 if(A.w<0.){let R=-A.w;r=-B.w;let q=p-c;e=(length(vec3f(q.x,q.y*R/r,q.z))-R)*(r/R);}else{r=mix(A.w,B.w,h);e=length(p-c)-r;}
-if(e<dc){dc=e;bc=c;br=r;}}}
+if(e<dc){dc=e;bc=c;br=r;gz=((u32(sp.rdh.w)>>u32(s))&1u)==1u;rp=A.w>0.&&abs(ba.y)>.2*length(ba.xz);}}}  // gz: a gentle (zone 1-2) road cave, set in rdh.w per system; rp: a ramp
 if(!inS){return vec3f(1e3,1e3,1e3);}
 if(dc>8.){return vec3f(1e3,1e3,1e3);}
 dc+=1.3*fbm(p*.13,2)+.45*fbm(p*.45,2);var sk=1e3;var sb=1e3;
-let av=1.7*br-9.;if(dc<2.&&av>=3.){let cl=floor(p.xz/2.6);let ci=vec2i(cl);let hs=h3(vec3i(ci.x,ci.y,77));let cc=(cl+.5+(vec2f(h3(vec3i(ci.x,ci.y,5)),h3(vec3i(ci.x,ci.y,9)))-.5)*1.1)*2.6;
- let rad=(.35+.6*h3(vec3i(ci.x,ci.y,13)))*max(1.,br/6.);var L=min(br*(.3+.55*hs),av*.62);if(sp.cvn.w>0.){L=min(L,sp.cvn.w*br);}let top=bc.y+br*.85;let bot=bc.y-br*.85;let q=length(p.xz-cc);
+let av=1.7*br-9.;if(dc<2.&&av>=3.&&!(gz&&rp)){let cl=floor(p.xz/2.6);let ci=vec2i(cl);let hs=h3(vec3i(ci.x,ci.y,77));let cc=(cl+.5+(vec2f(h3(vec3i(ci.x,ci.y,5)),h3(vec3i(ci.x,ci.y,9)))-.5)*1.1)*2.6;
+ let rad=(.35+.6*h3(vec3i(ci.x,ci.y,13)))*max(1.,br/6.);var L=min(br*(.3+.55*hs),av*.62);if(sp.cvn.w>0.){L=min(L,select(sp.cvn.w,.22,gz)*br);}let top=bc.y+br*.85;let bot=bc.y-br*.85;let q=length(p.xz-cc);
  CAT=vec3f(cc.x,top+1.6,cc.y);CAB=vec3f(cc.x,bot-1.6,cc.y);
  if(hs>.4){let tt=clamp((top-p.y)/L,0.,1.);sk=max(q-rad*(1.-tt)-.05,max(p.y-top-1.5,top-L-p.y))*.6;}
  if(hs<.65){let L2=min(L*.55,av*.38);let tt=clamp((p.y-bot)/L2,0.,1.);sb=max(q-rad*1.25*(1.-tt)-.05,max(bot-1.5-p.y,p.y-bot-L2))*.6;}}
