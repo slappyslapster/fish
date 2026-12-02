@@ -54,8 +54,12 @@ function rushLib(cfg) {
   window.__onEv = (k, v) => { if (k === 'startRun') newRun(); else if (k === 'runOver' && H.R) H.R.overCause = v; };
   window.__onHint = (t) => { const R = H.R; if (R && t && !R.done) R.hints.push({ t: r1(G().t), text: String(t).slice(0, 140) }); };
   function hit(kind, lost, px, py, pz) { const R = H.R, g = G(); if (!R || R.done) return; const c = cause(px, py, pz), L = lineDist(g.x, g.y, g.z);
-    const bar = M().PRM.filter(p => p.k === 3 && Math.hypot(p.x - g.x, p.z - g.z) < 30).map(p => [r1(p.y - p.b1), r1(p.y + p.b1)])[0] || null;
-    R.hits.push({ t: r1(g.t), s: Math.round(dist()), kind, y: r1(g.y), lift: r1(g.lift || 0), assist: r1(g.assist || 0), idle: r1(g.idle || 0), bar, obstacle: c.c, set: L && L.set != null ? L.set : null, setType: L ? L.type : null, tail: lost, nL: M().nL, after: [], ended: false, line: L ? r1(L.d) : null, lineSrc: L ? L.src : null, onLine: !!(L && L.d < 2.5), pos: [r1(g.x), r1(g.y), r1(g.z)] });
+    const m = M(), x = g.x, y = g.y, z = g.z, prims = m.PRM.filter(p => Math.abs(p.x - x) < 40 && Math.abs(p.z - z) < 40).map(p => ({ k: PK[p.k] || p.k, d: r1(m.primDist(p, x, y, z)), y: p.k === 3 ? [r1(p.y - p.b1), r1(p.y + p.b1)] : r1(p.y), at: [r1(p.x), r1(p.z)] })).sort((a, b) => a.d - b.d).slice(0, 3);
+    const hard = { hardDist: r1(m.hardDist(x, y, z)), prims, spike: m.CSYS.length ? r1(m.spikeDist(x, y, z)) : null, haz: m.HAZ && m.HAZ.dist ? r1(m.HAZ.dist(x, y, z)) : null, terrainSdf: r1(window.__SDF(x, y, z)), top: r1(m.topY(x, z)) };
+    let lineClr = null, cenOff = null; if (L && L.set != null) { const pts = clearLine(L.set) || []; let mh = 1e9, ms = 1e9, mp = 1e9, mk = 1e9, wq = null; for (const q of pts) { const hd = m.hardDist(q[0], q[1], q[2]); if (hd < mh) { mh = hd; wq = q; } ms = Math.min(ms, window.__SDF(q[0], q[1], q[2]) * 2); if (m.CSYS.length) mk = Math.min(mk, m.spikeDist(q[0], q[1], q[2])); for (const p of m.PRM) if (Math.abs(p.x - q[0]) < 40 && Math.abs(p.z - q[2]) < 40) mp = Math.min(mp, m.primDist(p, q[0], q[1], q[2])); } lineClr = { hard: r1(mh), prims: r1(mp), spikes: mk < 1e8 ? r1(mk) : null, rock: r1(ms), n: pts.length, worst: wq ? [r1(wq[0]), r1(wq[1]), r1(wq[2])] : null };
+      const q = seg(x, z), C = q ? cen(q.s) : null; if (C && pts.length) { let b = 1e9; for (const p2 of pts) b = Math.min(b, Math.hypot(p2[0] - C.x, p2[1] - (C.y ?? p2[1]), p2[2] - C.z)); cenOff = r1(b); } }
+    const bar = null, appr = (R.ap || []).filter(a => g.t - a[0] <= 3);
+    R.hits.push({ t: r1(g.t), s: Math.round(dist()), kind, hard, lineClr, cenOff, appr, y: r1(g.y), lift: r1(g.lift || 0), assist: r1(g.assist || 0), idle: r1(g.idle || 0), bar, obstacle: c.c, set: L && L.set != null ? L.set : null, setType: L ? L.type : null, tail: lost, nL: M().nL, after: [], ended: false, line: L ? r1(L.d) : null, lineSrc: L ? L.src : null, onLine: !!(L && L.d < 2.5), pos: [r1(g.x), r1(g.y), r1(g.z)] });
     if (lost > 0) R.pend = { t: g.t, i: R.hits.length - 1 }; }
   window.__onRush = (type, n) => { const g = G(); H.rushHook = 1; hit(type || 'crash', n, g.x, g.y, g.z); };
   window.__onRam = (hdi, lost) => { if (H.rushHook || D().DIVES[G().di].rush) return; const g = G(); hit('head', lost, g.x, g.y, g.z); };
@@ -71,21 +75,24 @@ function rushLib(cfg) {
       const yawAt = s2 => { const a3 = cen(s2), b3 = cen(s2 + 4); return a3 && b3 ? Math.atan2(b3.x - a3.x, b3.z - a3.z) : null; };
       for (const q of L) { const w = 1.5 * vAt(q), y0 = yawAt(q.s - w), y1 = yawAt(q.s); if (y0 != null && y1 != null && Math.abs(wrapA(y1 - y0)) > 30 * Math.PI / 180) R.afterBend.push({ s: Math.round(q.s), type: q.type, turn: Math.round(Math.abs(wrapA(y1 - y0)) * 180 / Math.PI), window: Math.round(w) }); }
       R.setTells = [...R.setT.values()].filter(o => o.at != null); delete R.setT; }
-    delete R.obs; delete R.pend; }
+    delete R.obs; delete R.pend; delete R.ap; }
   H.endRun = endRun;
+  // line of sight through the soft terrain (caves and canyon walls occlude), sampled every 2 m
+  const los = (x0, y0, z0, x1, y1, z1) => { const L = Math.hypot(x1 - x0, y1 - y0, z1 - z0), n = Math.ceil(L / 2); for (let k = 1; k < n; k++) { const u = k / n; if (window.__SDF(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, z0 + (z1 - z0) * u) < 0) return false; } return true; };
   function observe() { const R = H.R; if (!R || R.done) return; const g = G(), m = M(); if (g.st === 'runover') { endRun(); return; } if (g.st !== 'play') return; const t = g.t, s = dist();
     while (t >= R.nextV) { const rv = m.rushV ? (() => { try { return r1(m.rushV(s)); } catch (e) { return null; } })() : null; R.speed.push([R.nextV, r1(g.v), Math.round(s), rv]); R.nextV += 5; }
     { const q = seg(g.x, g.z), b = q ? String(q.beat || '') : ''; if (b !== R.beat) { if (/open/i.test(b)) R.opens.push(r1(t)); R.beat = b; } }
     if (m.rushV && !(g.dashT > 0)) { let rv = null; try { rv = m.rushV(s); } catch (e) {} if (rv != null && g.v > rv + .5) { const l = R.over[R.over.length - 1]; if (l && t - l.t1 < .2) { l.t1 = r1(t); l.max = Math.max(l.max, r1(g.v - rv)); } else R.over.push({ t: r1(t), t1: r1(t), s: Math.round(s), v: r1(g.v), rv: r1(rv), max: r1(g.v - rv) }); } }
+    { const Ld = lineDist(g.x, g.y, g.z); (R.ap = R.ap || []).push([r1(t), r1(g.y), Ld ? r1(Ld.d) : null, Ld ? Ld.set : null, B.label]); if (R.ap.length > 100) R.ap.shift(); }
     R.max.prims = Math.max(R.max.prims, m.PRM.length); R.max.jel = Math.max(R.max.jel, m.JEL.length); R.max.fish = Math.max(R.max.fish, m.nW);
     for (const h of R.hits) if (h.after.length < 3) { const dtH = t - h.t, want = [1 / 30 + .001, .2, 1][h.after.length]; if (dtH >= want) h.after.push([r1(dtH), g.n, m.nL]); }
     // shield: after a hit that scattered the tail, how long until 1 and 5 fish are back
     if (R.pend) { const h = R.hits[R.pend.i]; if (h.back1 == null && g.n >= 1) h.back1 = r1(t - R.pend.t); if (h.back5 == null && g.n >= 5) { h.back5 = r1(t - R.pend.t); R.shield.push({ t: h.t, back1: h.back1, back5: h.back5 }); R.pend = null; } }
     // obstacle sets passed (by clear line s)
     { const L = sets(); if (L) { R.sets = L.filter(q => q.s < s).length;
-        // tell lead per set: first frame its point is within view range ahead (straight line) -> the frame the swimmer passes its s
+        // tell lead per set: first frame its gap point is within view range ahead AND in line of sight (terrain SDF) -> the frame the swimmer passes its s
         for (const q of L) { if (q.s < s - 5 || q.s > s + cfg.view * 2) continue; let o = R.setT.get(q.i); const P2 = cen(q.s); if (!P2) continue;
-          if (!o) { const dd = Math.hypot(P2.x - g.x, P2.z - g.z), ah = (P2.x - g.x) * Math.sin(g.yaw) + (P2.z - g.z) * Math.cos(g.yaw) > 0; if (dd < cfg.view && ah) R.setT.set(q.i, o = { i: q.i, type: q.type, axis: q.axis, s: Math.round(q.s), seen: r1(t), at: null }); }
+          if (!o) { const dd = Math.hypot(P2.x - g.x, P2.z - g.z), ah = (P2.x - g.x) * Math.sin(g.yaw) + (P2.z - g.z) * Math.cos(g.yaw) > 0; if (dd < cfg.view && ah && los(g.x, g.y, g.z, P2.x, P2.y ?? g.y, P2.z)) R.setT.set(q.i, o = { i: q.i, type: q.type, axis: q.axis, s: Math.round(q.s), seen: r1(t), at: null }); }
           if (o && o.at == null && s >= q.s) { o.at = r1(t); o.lead = r1(t - o.seen); } } } }
     // tell lead: first frame an obstacle is within view range ahead -> its closest approach
     const fx = Math.sin(g.yaw), fz = Math.cos(g.yaw), seen = (key, k, x, z, dd, sx, pk) => { let o = R.obs.get(key); const ahead = (x - g.x) * fx + (z - g.z) * fz > 0, cd = Math.hypot(x - g.x, z - g.z);
@@ -103,8 +110,11 @@ function rushLib(cfg) {
   const gauss = () => Math.sqrt(-2 * Math.log(brnd() + 1e-9)) * Math.cos(2 * Math.PI * brnd());
   const key = (code, up = true) => { window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true })); if (up) window.dispatchEvent(new KeyboardEvent('keyup', { code, key: code, bubbles: true })); };
   const B = H.bot = { mode: cfg.bot, str: null, late: 0, lates: 0, hist: [], nz: [0, 0], prevYaw: null, cmd: [], hover: 0, retryAt: 0, label: '' };
-  function aimPoint(P) { const q = seg(P.x, P.z), s2 = q ? q.s : 0, v = Math.max(P.v, 8), look = Math.max(15, .9 * v), st = nearSet(s2 + look);
-    const C = cen(s2 + look); B.label = st && Math.abs(st.s - s2) < 2 * v ? 'set #' + st.i + ' ' + st.type : C ? 'racing line' : ''; return C; }
+  // the ideal line: the racing line at a speed-scaled lookahead, but with an obstacle set under 1.2 s ahead it aims at the gap itself (cen at the
+  // set's s), so the pursuit does not cut the corner through a tooth or bar (it did: 4 m under set #38's gap before the fix)
+  function aimPoint(P) { const q = seg(P.x, P.z), s2 = q ? q.s : 0, v = Math.max(P.v, 8), look = Math.max(15, .9 * v), L = sets() || [];
+    const st = L.find(o => o.s > s2 + 4 && o.s < s2 + 1.2 * v); if (st) { const C2 = cen(st.s); if (C2) { B.label = 'gap of set #' + st.i + ' ' + st.type; return C2; } }
+    const C = cen(s2 + look); B.label = C ? 'racing line' : ''; return C; }
   // what a player can see: the canyon (its direction, and how close each wall is), the gap fish strings within view range (120 m, 60 m in a
   // cave) and, through the HUD's red "!", the nearest hard thing ahead (G.warn). No racing line, no ROAD.cen, no set list
   function aimSeen(P) { const m = M(), q = seg(P.x, P.z), dir = q && q.dir ? q.dir : [Math.sin(P.yaw), Math.cos(P.yaw)], cave = m.topY(P.x, P.z) > P.y + 3, view = cave ? cfg.view / 2 : cfg.view, fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
