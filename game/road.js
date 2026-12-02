@@ -225,37 +225,47 @@ var ROAD = (() => {
   const hdg = s => { const f = cfr(s); return Math.atan2(f.tx, f.tz); }, bendOK = (s, v) => { const h0 = hdg(s); for (const k of [.5, 1, 1.5]) { let d = hdg(s - k * v) - h0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > .314) return false; } return true; };
   function lastWP() { return RS.length ? RS[RS.length - 1] : { s: -1e9, u: 0, y: Y0(), type: 'start' }; }
   function ensureSets(j) { for (; SETN <= j; SETN++) mkSets(segI(SETN)); }
-  function mkSets(S) { const out = S.sets = []; if (S.beat !== 'run' && S.beat !== 'squeeze') return out; const r = rng(8, S.i), sq = S.beat === "squeeze", pS = S.i ? segI(S.i - 1) : null, sMin = Math.max(6 * vEnv(0), pS && pS.cave ? pS.cave.sOut + 100 : 0);  // none in the first 6 s, nor before the line has settled after a cave
+  function mkSets(S) { const out = S.sets = []; if (S.beat !== 'run' && S.beat !== 'squeeze') return out; const r = rng(8, S.i), sq = S.beat === "squeeze", pS = S.i ? segI(S.i - 1) : null, sMin = Math.max(6 * vEnv(0), pS && pS.cave ? pS.cave.sOut + 160 : 0);  // none in the first 6 s, nor before the line has settled after a cave
     let force = 0; for (let guard = 0; guard < 200; guard++) { const pv = lastWP(); let s = Math.max(S.s0 + 15, sMin, force, pv.s + (sq ? Math.max(1.2, 2.2 - .12 * tierOf(pv.s)) : Math.max(1.2, 3 - .18 * tierOf(pv.s))) * vEnv(pv.s));
       let ok = false; for (let k = 0; k < 10 && s < S.s1 - 15; k++, s += 8) { const v = vEnv(s); if (losOK(s - 2.5 * v, s) && bendOK(s, v)) { ok = true; break; } } if (!ok || s >= S.s1 - 15) break;
       const v = vEnv(s), rt = rtV(v), tier = tierOf(s), cp = cParam(s), Wl = cp.W * .85, D = s - Math.max(pv.s, s - 60), dU = Math.min(D * D / (12 * rt), Wl), dY = D / 4, first = !RS.length, gw = first ? 20 : Math.max(9, 18 - tier), um = Math.max(0, Wl - gw / 2 - 3);
       const lat = () => clp(pv.u + (2 * r() - 1) * dU, -um, um), yv = y => clp(y, pv.y - dY, pv.y + dY);
-      let pool = sq ? ['gate', 'pillar', 'gate'] : ['gate', 'pillar', 'jelly', 'lowbar']; if (!sq && tier >= 1) pool.push('highbar'); if (!sq && Wl >= 26) pool.push('arch'); if (!sq && tier >= 2) pool.push('urchin'); if (!sq && tier >= 4) pool.push('sandfall');
+      let pool = sq ? ['gate', 'pillar', 'gate'] : ['gate', 'pillar', 'jelly', 'lowbar']; if (!sq && tier >= 1) pool.push('highbar'); if (!sq && Wl >= 20) pool.push('arch'); if (!sq && tier >= 2) pool.push('urchin'); if (!sq && tier >= 4) pool.push('sandfall');
       if (pv.type === 'urchin' && s - pv.s < 50) pool = pool.filter(t => t !== 'lowbar'); if (pv.type === 'lowbar' && s - pv.s < 50) pool = pool.filter(t => t !== 'urchin');  // never a low bar over an urchin floor
       if (!first && s - pv.s < 2 * vEnv(pv.s)) { const same = pool.filter(t => (t === 'lowbar' || t === 'highbar' || t === 'urchin' ? 'v' : 'h') === pv.axis); if (same.length) pool = same; }  // different dodge axes ≥ 2 s apart
+      const vm = Math.min(15 + S.cyc, 15 + .004 * s, 27), el = (pv.ringT || 0) + (pv.s > -1e8 ? (s - pv.s) / vm : 0); if (el >= 12) { const rc = pool.filter(t => t !== 'jelly' && t !== 'sandfall'); if (rc.length) pool = rc; }  // a bonus ring every ~12-20 s of travel
       let type = first ? 'pillar' : pool[r() * pool.length | 0], u = pv.u, y = pv.y, sd = r() < .5 ? 1 : -1;
-      if (type === 'arch') { const ua = sd * (Wl - 9 - 1.6 - 1); u = ua - sd * (9 + 1.6 + gw / 2 + 1); if (Math.abs(u) > um || Math.abs(u - pv.u) > dU) type = 'gate'; }
+      const Ra = clp((Wl - gw / 2 - 6) / 2 - 1.6, 7, 9); let ring = null; if (type === 'arch') { const ua = sd * (Wl - Ra - 1.6 - 1); u = ua - sd * (Ra + 1.6 + gw / 2 + 1); if (Math.abs(u) > um || Math.abs(u - pv.u) > dU || Math.abs(ua - pv.u) > 1.6 * dU || Math.abs(ua) + Ra + 1.6 > Wl + 1) type = 'gate'; else { const yA = FL - 2 + Ra * .45; ring = { u: ua, y: (FL - 2 + yA + Ra - 1.6) / 2, rad: Math.min(3.6, Ra - 1.6 - 1.5) }; } }
       if (type === 'sandfall') { u = -sd * Math.min(um, Wl * .5); if (Math.abs(u - pv.u) > dU) type = 'gate'; }
       if (type === 'gate' || type === 'jelly') u = lat(); else if (type === 'pillar') u = first ? 0 : lat();
       else if (type === 'lowbar') { y = yv(FL - 2 + 15); if (y - 6 < FL + 3) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'highbar') { y = yv(FL - 2 + 7); if (y + 7 > -14) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'urchin') y = yv(Math.max(pv.y, FL + 10));
+      // the bonus ring sits on the HARDER line, never the easy one: a second, narrower gap in a gate; outside a pillar; skimming a bar or the urchins
+      if (!ring && !first && el >= 8) { const fit = u2 => Math.abs(u2 - pv.u) <= 1.6 * dU;
+        if (type === 'gate') { const g2 = Math.max(9.5, gw - 3); for (const sg of [sd, -sd]) { const u2 = u + sg * (gw / 2 + 4 + g2 / 2); if (Math.abs(u2) <= Wl - g2 / 2 - 2 && fit(u2)) { ring = { u: u2, y, rad: 3, g2 }; break; } } }
+        else if (type === 'pillar') { for (const sg of [sd, -sd]) { const up = u + sg * (gw / 2 + 2.5), u2 = up + sg * 7.7; if (Math.abs(up) <= cp.W + 4 && Math.abs(u2) <= Wl - 4 && fit(u2)) { ring = { u: u2, y, rad: 3 }; break; } } }
+        else if (type === 'lowbar' || type === 'highbar' || type === 'urchin') { const y2 = type === 'lowbar' ? y - 6 + 3.2 : type === 'highbar' ? y + 7 - 3.2 : FL - 2 + 6; for (const sg of [sd, -sd]) { const u2 = u + sg * 6; if (Math.abs(u2) <= Wl - 4 && fit(u2)) { ring = { u: u2, y: y2, rad: 2.4 }; break; } } } }
       const axis = type === 'lowbar' || type === 'highbar' || type === 'urchin' ? 'v' : 'h'; if (!first && axis !== pv.axis && s - pv.s < 2 * vEnv(pv.s)) { force = pv.s + 2 * vEnv(pv.s) + .5; continue; }
-      const set = { s, type, u, y, gw, sd, tier, v, i: RS.length, seg: S.i, axis }; RS.push(set); out.push(set); force = 0; }
+      const set = { s, type, u, y, gw, sd, tier, v, i: RS.length, seg: S.i, axis, Ra, ring, ringT: ring ? 0 : el }; RS.push(set); out.push(set); force = 0; }
     return out; }
   const setsOf = S => { ensureSets(S.i); return S.sets; };
   // the racing line: through every set's gap, smoothstep in between (one axis per set), down the cave galleries
   function lineAt(s) { const S0 = segS(s); ensureSets(S0.i + 3); let a = null, b = null; for (const st of RS) { if (st.s <= s) a = st; else { b = st; break; } } a = a || { s: -1e9, u: 0, y: Y0() }; if (!b) return { u: a.u, y: a.y };
     const t = a.s < -1e8 ? 1 : sst(a.s, b.s, s); return { u: a.u + (b.u - a.u) * t, y: a.y + (b.y - a.y) * t }; }
-  function rushCen(s) { const S = segS(s); if (S.kind === 2) { const C = S.cave, R = C.route; if (s >= R[0][3] && s <= R[R.length - 1][3]) { let i = 0; while (i < R.length - 2 && R[i + 1][3] < s) i++; const t = clp((s - R[i][3]) / Math.max(R[i + 1][3] - R[i][3], 1e-6), 0, 1); return { x: R[i][0] + (R[i + 1][0] - R[i][0]) * t, y: R[i][1] + (R[i + 1][1] - R[i][1]) * t, z: R[i][2] + (R[i + 1][2] - R[i][2]) * t }; }
-      if (s > C.sIn - 90 && s < C.sIn) { const L = lineAt(s), t = sst(C.sIn - 90, C.sIn - 30, s), w = cpt(s, L.u * (1 - t)); return { x: w[0], y: L.y + (-16 - L.y) * t, z: w[1] }; }
-      if (s > C.sOut && s < C.sOut + 90) { const L = lineAt(s), t = sst(C.sOut + 30, C.sOut + 90, s), w = cpt(s, L.u * t); return { x: w[0], y: -16 + (L.y + 16) * t, z: w[1] }; } }
+  // a cave whose approach or exit (150 m either side) covers s
+  function caveNear(s) { const S0 = segS(s); for (let i = Math.max(0, S0.i - 1); i <= S0.i + 1; i++) { const S = segI(i); if (S.cave && s > S.cave.sIn - 150 && s < S.cave.sOut + 150) return S.cave; } return null; }
+  // into a cave: centre the line and settle at -16 m over 100 m, run straight for the last 50 m, then meet the mouth node (-12.5) with no step; the exit mirrors it
+  function rushCen(s) { const C = caveNear(s); if (C) { const R = C.route;
+      if (s >= R[0][3] && s <= R[R.length - 1][3]) { let i = 0; while (i < R.length - 2 && R[i + 1][3] < s) i++; const t = clp((s - R[i][3]) / Math.max(R[i + 1][3] - R[i][3], 1e-6), 0, 1); return { x: R[i][0] + (R[i + 1][0] - R[i][0]) * t, y: R[i][1] + (R[i + 1][1] - R[i][1]) * t, z: R[i][2] + (R[i + 1][2] - R[i][2]) * t }; }
+      if (s < C.sIn) { const L = lineAt(s), t = sst(C.sIn - 150, C.sIn - 50, s), w = cpt(s, L.u * (1 - t)); return { x: w[0], y: L.y + (-16 - L.y) * t + 3.5 * clp((s - C.sIn + 50) / 50, 0, 1), z: w[1] }; }
+      const L = lineAt(s), t = sst(C.sOut + 50, C.sOut + 150, s), w = cpt(s, L.u * t); return { x: w[0], y: -16 + (L.y + 16) * t + 3.5 * clp(1 - (s - C.sOut) / 50, 0, 1), z: w[1] }; }
     const L = lineAt(s), w = cpt(s, L.u); return { x: w[0], y: L.y, z: w[1] }; }
   // static obstacle prims of a beat's sets (gate panels and bars are boxes across the canyon, pillars are spires, arches stand to one side)
   function rushPieces(S) { const out = [], f2 = s => { const f = cfr(s); return Math.atan2(f.tx, f.tz); };
     for (const st of setsOf(S)) { const s = st.s, W0 = cParam(s).W + 14, yaw = f2(s), box = (ua, ub, ya, yb, th) => { const p = cpt(s, (ua + ub) / 2); out.push({ k: 3, x: p[0], y: (ya + yb) / 2, z: p[1], b0: (ub - ua) / 2, b1: (yb - ya) / 2, b2: th, yaw, s, u: (ua + ub) / 2, rad: (ub - ua) / 2, set: st.i }); };
-      if (st.type === 'gate') { if (st.u - st.gw / 2 > -W0 + 1) box(-W0, st.u - st.gw / 2, -44, -8, 1.2); if (st.u + st.gw / 2 < W0 - 1) box(st.u + st.gw / 2, W0, -44, -8, 1.2); }
+      if (st.type === 'gate') { const gs = [[st.u - st.gw / 2, st.u + st.gw / 2]]; if (st.ring && st.ring.g2) gs.push([st.ring.u - st.ring.g2 / 2, st.ring.u + st.ring.g2 / 2]); gs.sort((a, b) => a[0] - b[0]); let lo = -W0; for (const g of gs) { if (g[0] > lo + 1) box(lo, g[0], -44, -8, 1.2); lo = g[1]; } if (lo < W0 - 1) box(lo, W0, -44, -8, 1.2); }  // panels around the gap (and the ring's narrower second gap)
       else if (st.type === 'pillar') for (const sg of [-1, 1]) { const up = st.u + sg * (st.gw / 2 + 2.5); if (Math.abs(up) > cParam(s).W + 4) continue; const p = cpt(s, up); out.push({ k: 5, x: p[0], y: 0, z: p[1], b0: -8, b1: 2.5, b2: 0, yaw: 0, s, u: up, rad: 2.5, set: st.i }); }
       else if (st.type === 'lowbar') box(-W0, W0, FL - 8, st.y - 6, 1.5); else if (st.type === 'highbar') box(-W0, W0, st.y + 7, -6, 1.5);
-      else if (st.type === 'arch') { const ua = st.sd * (cParam(s).W * .85 - 9 - 1.6 - 1), p = cpt(s, ua), y = FL - 2 + 9 * .45; out.push({ k: 4, x: p[0], y, z: p[1], b0: 9, b1: 1.6, b2: 0, yaw, s, u: ua, rad: 10.6, eye: (FL - 2 + y + 9 - 1.6) / 2, set: st.i }); } }
+      else if (st.type === 'arch') { const ua = st.ring.u, p = cpt(s, ua), y = FL - 2 + st.Ra * .45; out.push({ k: 4, x: p[0], y, z: p[1], b0: st.Ra, b1: 1.6, b2: 0, yaw, s, u: ua, rad: st.Ra + 1.6, eye: st.ring.y, set: st.i }); } }
     return out; }
   // fish (a cyan string through every safe gap, more on the line and dense in the Openings), arch-eye rings, hazard sites and bar edge strips
   function rushSpots(S) { const out = [], r = rng(4, S.i), dirAt = s => { const f = cfr(s); return [f.tx, f.tz]; };
@@ -267,13 +277,19 @@ var ROAD = (() => {
       else if (st.type === 'urchin') H('urchin', c[0], FL - 2, c[1], { r: W0 * .8, len: 30 });
       else if (st.type === 'sandfall') { const p = cpt(s, st.sd * (W0 + 11)); H('sandfall', p[0], FL + 20, p[1], { side: st.sd, w: W0 * .9, len: 40 }); }
       else if (st.type === 'lowbar' || st.type === 'highbar') { const ye = st.type === 'lowbar' ? st.y - 6 : st.y + 7, pts = []; for (let u = -W0; u <= W0; u += 3) { const p = cpt(s - 1.6, u); pts.push([p[0], ye, p[1]]); } H('edge', c[0], ye, c[1], { pts, side: st.type === 'lowbar' ? 'top' : 'bottom' }); }
-      else if (st.type === 'arch') for (const p of pcs) if (p.set === st.i && p.k === 4) out.push({ k: 'ring', x: p.x, y: p.eye, z: p.z, nx: d[0], nz: d[1], rad: 3.6, m: 2, s }); });
+      if (st.ring) { const p = cpt(s, st.ring.u); out.push({ k: 'ring', x: p[0], y: st.ring.y, z: p[1], nx: d[0], nz: d[1], rad: st.ring.rad, m: 2, s, set: st.i, bonus: 1 }); } });
+    // Openings and cave halls have no sets: their bonus ring sits off the line (to one side and lower in an Opening; to the side of the gallery in a cave hall)
+    if (S.beat === 'opening') { const sm = (S.s0 + S.s1) / 2, rt = rtV(vEnv(sm)), L0 = lineAt(sm), du = Math.min(.55 * S.W, (S.L / 2) ** 2 / (12 * rt), 18) * (r() < .5 ? -1 : 1), p = cpt(sm, L0.u + du), d = dirAt(sm); out.push({ k: 'ring', x: p[0], y: L0.y - 4, z: p[1], nx: d[0], nz: d[1], rad: 3, m: 2, s: sm, set: -1, bonus: 1, du }); }
+    if (S.cave) { const c = S.cave.uturn[0]; out.push({ k: 'ring', x: c.x + c.nz * 9, y: c.y, z: c.z - c.nx * 9, nx: c.nx, nz: c.nz, rad: 3, m: 2, s: c.s, set: -1, bonus: 1, cave: 1 }); }
     if (S.beat === 'opening') for (let k = 0; k < 5; k++) { const sA = S.s0 + 20 + k * (S.L - 50) / 5, u0 = (r() - .5) * 50, o = 4 + r() * 6, pts = []; for (let q = 0; q < 14; q++) { const s = sA + q * 2.8, p = cpt(s, u0 + 6 * Math.sin(q * .45)); pts.push([p[0], clp(fl(p[0], p[1]) + o, -40, -12), p[1]]); } out.push({ k: 'fish', pts }); }
     // (no free fish along runs or caves: rebuilding the shoal means taking the line)
     for (const it of out) { const p = it.pts ? it.pts[0] : [it.x, it.y, it.z]; it.ax = p[0]; it.az = p[2]; }
     return out; }
   // the line through set i that a swimmer can fly at its local speed with no hover: from the previous set (or 60 m before) to the next (or 30 m after)
-  function clearLine(i) { while (RS.length <= i + 1) ensureSets(SETN + 1); const st = RS[i], sa = i ? RS[i - 1].s : st.s - 60, sb = RS[i + 1] ? RS[i + 1].s : st.s + 30, out = []; for (let s = sa; s <= sb; s += 2) { const p = rushCen(s); out.push([p.x, p.y, p.z]); } return out; }
+  // ringLine: the harder line through set i's bonus ring instead (from the easy line 80 m before, back onto it 80 m after; null if the set has no ring)
+  function clearLine(i, ringLine) { while (RS.length <= i + 1) ensureSets(SETN + 1); const st = RS[i], sa = i ? RS[i - 1].s : st.s - 60, sb = RS[i + 1] ? RS[i + 1].s : st.s + 30, out = [];
+    if (ringLine) { if (!st.ring) return null; const a = Math.max(sa, st.s - 80), b = Math.min(sb, st.s + 80), La = lineAt(a), Lb = lineAt(b); for (let s = a; s <= b + 1e-6; s += 2) { const t = s <= st.s ? sst(a, st.s, s) : 1 - sst(st.s, b, s), E = s <= st.s ? La : Lb, u = E.u + (st.ring.u - E.u) * t, y = E.y + (st.ring.y - E.y) * t, w = cpt(s, u); out.push([w[0], y, w[1]]); } return out; }
+    for (let s = sa; s <= sb; s += 2) { const p = rushCen(s); out.push([p.x, p.y, p.z]); } return out; }
   // ---------------------------------------------------------------- the renderer's table: polyline nodes within 1350 m of the cell centre and the beats they touch
   function table(cx, cz) { needZ(cz + 1500); const T = new Float32Array(4 + NN * 4 + NS * 16), R2 = 1350; let a = -1, b = -1;
     for (let i = bsr('z', cz - R2); i < ND.length && ND[i].z <= cz + R2; i++) if (Math.hypot(ND[i].x - cx, ND[i].z - cz) <= R2) { if (a < 0) a = i; b = i; }
