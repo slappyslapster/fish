@@ -117,3 +117,35 @@ var RUNMETA = {
   - any contract additions
   - how you checked it: `node --check`, the build, and any harness
 - Commit on your worktree branch with a clear message. Don't push. The overseer merges.
+
+## Verification rules (owner's direction)
+- Two verifiers report to the overseer: A (design feel and vibe) and B (mechanics). The overseer relays their findings to the workers.
+- **Cuts are negotiated.** A verifier that wants a feature cut can't cut it alone. It presents the other verifier with alternatives: at least 3, plus "cut" as one option, each with its experience, tell, cost, counter, reused systems and the goal it serves. The two verifiers settle on one option through the overseer. Until then, the feature stays in the build behind a switch.
+
+## Contract additions (round 1)
+- **`MOD`** adds `windTail` (the tail needed for second wind, 3 or 5), `restLight` (extra light from rest-beat rings) and `sandProof` (no scatter from sandfalls).
+  - Totals are clamped where `ls.js` reads them: `lightPerCash` ≤ 1.2, `drain` ≥ 0.85, `perFish` ≤ 1.15.
+  - Light gifts are additive.
+- **`RUNMETA`** adds:
+  - `pending()`
+  - `visual()`
+  - `objHTML()`
+  - `affordablePerk()` → `{id,name,cost}`
+  - `buy(id)`
+  - `nextPerk()` → `{n,p}`
+  - `merge(mRun, cRun)`
+  - the `GIFTS` data table
+  - events `'cashGold'` and `'hazSeen'`
+  - Offers happen at the start of a rest beat, never straight after a cash-in.
+- **Light constants** (verifier B): start 90 s, refill `clamp(2+0.6n,4,25)` (×2 gold), drain +0.2 per zone, first run ×0.8. Also:
+  - no drain in run 1 until the first cash-in
+  - dusk (<15 s) ×0.7
+  - rest beats ×0.5
+  - no light loss on cuts
+  - All of these sit in one `LIGHT` table.
+- **Zone** = one full beat cycle. Beat lengths are set in seconds: zone 1 is rest 15, build 20, peakA 22, rest2 13, cave 25.
+- **Chambers:** V ≥ 0.6·R (anisotropic SDF). Hazard tells ≥ 2 s and ≥ 50 m. Prims are baked into terrain chunks: never mutate `PRM` of a built cell, ≤ 256 prims, no moving prims.
+- **Hazards:** jelly bloom, rip current, murk (formerly ink), urchin beds, geysers (they lift). Two more are under verifier negotiation:
+  - **Dusk Front:** advances along the road at 0.75·base, zone 3+ peak beats.
+  - **Sandfalls:** canyon, zone 3+.
+  - Rockfall and shelf slides are infeasible. The wrasse is a fallback, off by default.
