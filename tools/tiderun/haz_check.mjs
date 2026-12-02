@@ -211,6 +211,9 @@ for (const zone of [3, 4]) { // Shadow Wrasse: the disabled fallback, still chec
   check('hint never shown -> not marked seen', 2, !E2.META.run.hzSeen || !E2.META.run.hzSeen.current, E2.ENV.hints.length + ' attempts, flag unset');
   const E3 = fresh(3); E3.ENV.hintOk = () => false; E3.HAZ.build([site('dusk', 3)]); sim(E3, { v: 15, n: 0, y: -28, z0: -5, T: 6 }); E3.ENV.hintOk = null; for (let s = 0; s < 60; s++) { E3.G.t += DT; E3.HAZ.step(DT); }
   check('dusk hint retried', 3, E3.META.run.hzSeen.dusk === 1, 'shown once hint() accepts'); }
+{ // zone-1 build beats: rip currents (the helpful hazard) appear; urchins still wait for zone 2
+  const E = mkEnv(); E.setRoad({ seg: (x, z) => ({ beat: 'build', zone: 1, nExp: 12, dir: [0, 1], s: z, d: x }) }); E.HAZ.build([site('current', 1, { along: 1 }), site('urchin', 1, { x: 300 })]);
+  check('zone-1 build beat: currents yes, urchins no', 1, E.HAZ.L.length === 1 && E.HAZ.L[0].t === 'current', E.HAZ.L.map(h => h.t).join(',') || 'none'); }
 // ---- table
 const w = [0, 0, 0, 0]; rows.forEach(r => r.forEach((c, i) => w[i] = Math.max(w[i], String(c).length)));
 for (const r of [['check', 'zone', 'result', 'detail'], ...rows]) console.log(r.map((c, i) => String(c).padEnd(w[i])).join('  '));
