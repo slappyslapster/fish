@@ -19,11 +19,11 @@ function addLoose(x, y, z, vx, vy, vz, m) { if (nL >= MAXL) return; LF.set([x, y
 function loseKeys(k) { for (let i = k; i < G.n; i++) TT[i] = 0; }
 function cut(k) { if (k >= G.n) return; for (let i = k; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], 0, 0, 0, 0); } ENV.cutN += G.n - k; G.n = k; G.cuts++; G.cutCd = .8; }
 const pop = t => ENV.pops.push(t), hint = t => { ENV.hints.push(t); return ENV.hintOk ? ENV.hintOk() : undefined; }, tone = () => ENV.tones++, SFX = { join() {} };
-var META = { run: {} }; const metaSave = () => {}; var RUNMETA = { onEvent(k, v) { ENV.events.push(v); } }; var ROAD = null; const rushHit = k => ENV.rush.push(k);
+var META = { run: {} }; const metaSave = () => {}; var RUNMETA = { onEvent(k, v) { ENV.events.push(v); } }; var ROAD = null, RUSH = undefined; const rushHit = k => ENV.rush.push(k);
 function swim() { return { base: ENV.base || 15, per: .25 }; }
 `;
 const POST = `
-return { cut, D, HAZ, G, RUN, MOD, JEL, PRM, MNT, TF, TT, TJ, LF, ENV, META, setRoad: r => { ROAD = r; }, get nL() { return nL; }, set nL(v) { nL = v; } };`;
+return { cut, D, HAZ, G, RUN, MOD, JEL, PRM, MNT, TF, TT, TJ, LF, ENV, META, setRoad: r => { ROAD = r; }, setRush: r => { RUSH = r; }, get nL() { return nL; }, set nL(v) { nL = v; } };`;
 const mkEnv = () => new Function(PRE + SRC + POST)();
 const ZMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, sandfall: 3, dusk: 3, wrasse: 3 }, nExp = z => 4 + 8 * z, vZ = z => 15 + .25 * nExp(z), DT = 1 / 60;
 const rows = []; let fails = 0;
@@ -260,9 +260,12 @@ for (const tier of [0, 2, 5, 10]) {
   check('rush sandfall: one rushHit per pour', 4, hits >= 1 && E.ENV.rush.length === hits && E.ENV.rush.every(k => k === 'sandfall') && R.lost === 0, hits + ' pours, rushHit x' + E.ENV.rush.length + ', fish scattered by HAZ ' + R.lost); }
 { // river streaks and bar edges
   const E = rushEnv(); E.G.v = 25; const K = []; E.HAZ.step(DT); E.HAZ.fill((x, y, z, s, dx, dy, dz, k) => K.push([k, dx, dz]), 320);
-  const st = K.filter(q => q[0] === 14); check('rush river streaks', 0, st.length > 0 && st.length <= 40 && st.every(q => q[2] > 0), st.length + ' kind-14 streaks, flowing down-canyon');
+  const st = K.filter(q => q[0] === 14), cnt = gear => { E.setRush(gear == null ? undefined : { gear }); const Q = []; E.HAZ.fill((x, y, z, s, dx, dy, dz, k) => k === 14 && Q.push(1), 320); return Q.length; };
+  check('rush river streaks', 0, st.length > 0 && st.length <= 40 && st.every(q => q[2] > 0), st.length + ' kind-14 streaks, flowing down-canyon');
+  const c0 = cnt(null), g0 = cnt(0), g6 = cnt(6), g12 = cnt(12), g20 = cnt(20); check('rush streaks denser with gear', 0, c0 === 16 && g0 === 16 && g6 === 24 && g12 === 32 && g20 === 32, 'no RUSH ' + c0 + ', gear 0/6/12/20: ' + [g0, g6, g12, g20].join('/'));
   const E2 = rushEnv(); E2.HAZ.build([{ k: 'haz', type: 'edge', pts: [[0, -30, 10], [2, -30, 10], [4, -30, 10], [6, -30, 10]] }]); E2.G.z = -40; E2.HAZ.step(DT); const K2 = []; E2.HAZ.fill((x, y, z, s, dx, dy, dz, k) => K2.push([k, s]), 320);
-  check('rush bar edges: faint kind 12, no collision', 0, K2.filter(q => q[0] === 12).length === 4 && K2.filter(q => q[0] === 12).every(q => q[1] < .6) && E2.HAZ.dist(2, -30, 10) === 99 && !E2.HAZ.near(2, 10, 5), '4 strips, dist 99'); }
+  const am = K2.filter(q => q[0] === 12); E2.G.t += 1.3; const K3 = []; E2.HAZ.fill((x, y, z, s, dx, dy, dz, k) => k === 12 && K3.push(s), 320);
+  check('rush bar edges: steady amber line, no collision', 0, am.length >= 5 && am.every(q => q[1] === .9) && K3.length === am.length && K3.every(s => s === .9) && E2.HAZ.dist(2, -30, 10) === 99 && !E2.HAZ.near(2, 10, 5), am.length + ' dots along 6 m (every <= 1.5 m), size 0.9 steady, dist 99'); }
 // ---- table
 const w = [0, 0, 0, 0]; rows.forEach(r => r.forEach((c, i) => w[i] = Math.max(w[i], String(c).length)));
 for (const r of [['check', 'zone', 'result', 'detail'], ...rows]) console.log(r.map((c, i) => String(c).padEnd(w[i])).join('  '));

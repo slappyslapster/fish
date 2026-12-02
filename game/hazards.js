@@ -71,11 +71,12 @@ var HAZ = (() => {
     RQ.sort((p, q) => p.pri - q.pri); let b = MAXJ; for (let i = 0; i < RQ.length; i++) { const h = RQ[i]; if (b >= h.J.length) { h.want = 1; b -= h.J.length; } }
     for (let i = 0; i < L.length; i++) { const h = L[i]; if (h.rj && h.on && (!h.want || h.dead)) { for (let k = 0; k < h.J.length; k++) jrem(h.J[k]); h.on = 0; } }
     for (let i = 0; i < RQ.length; i++) { const h = RQ[i]; if (!h.want) continue; for (let k = 0; k < h.J.length; k++) jins(h, h.J[k], 1); h.on = 1; } }
-  // bar danger edges (Canyon Rush, from ROAD): faint amber strips, no collision. Site: { type: 'edge', pts: [[x,y,z], ...] }
+  // bar danger edges (Canyon Rush, from ROAD): a steady amber line along the edge (a dot every 1.5 m, readable at 70 m), no collision. Site: { type: 'edge', pts: [[x,y,z], ...] }
   TY.edge = {
     mk(h, s) { h.P = s.pts || s.p || []; let r = 0; for (const p of h.P) r = Math.max(r, Math.hypot(p[0] - h.x, p[2] - h.z)); h.R = r + 2; },
     step() {}, near: () => false,
-    fill(h, t) { const P = h.P, n = Math.min(P.length, 24); for (let i = 0; i < n; i++) put(P[i][0], P[i][1], P[i][2], .45 + .08 * Math.sin(t * 2 + i), 0, 1, 0, 12); } };
+    fill(h, t) { const P = h.P; let m = 0; if (P.length === 1) { put(P[0][0], P[0][1], P[0][2], .9, 0, 1, 0, 12); return; }
+      for (let i = 0; i + 1 < P.length && m < 40; i++) { const a = P[i], b = P[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 1.5)); for (let k = i ? 1 : 0; k <= n && m < 40; k++, m++) { const u = k / n; put(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u, .9, 0, 1, 0, 12); } } } };
 
   // ------------------------------------------------------------------ rip current: a capsule band of moving water. WITH it: free speed. ACROSS it: you drift
   const cw = (h, x, y, z) => { const px = x - h.x, pz = z - h.z, u = px * h.ax + pz * h.az; if (u > h.hl || u < -h.hl) return 0; const vx = px - h.ax * u, vz = pz - h.az * u, dy = (y - h.y) / .7, r = Math.sqrt(vx * vx + vz * vz + dy * dy) / h.rad;
@@ -172,7 +173,8 @@ var HAZ = (() => {
     for (let pass = 0; pass < 2; pass++) for (let i = 0; i < L.length && PN < PM; i++) { const h = L[i]; if (pass ? h.d < 60 || h.d > VIS : h.d >= 60) continue; const n0 = PN; TY[h.t].fill(h, t);
       if (PN > n0 && h.seenT < 0) { h.seenT = t; h.seenD = h.d; log('tell', h); } }
     if (isRush()) { const sg = segAt(G.x, G.z), dx = sg && sg.dir ? sg.dir[0] : Math.sin(G.yaw), dz = sg && sg.dir ? sg.dir[1] : Math.cos(G.yaw), v6 = .6 * (G.v || 0);  // Canyon Rush: the river carrying you down-canyon
-      for (let k = 0; k < 32 && PN < PM; k++) { const al = ((((k * .618) % 1) * 90 - RPH) % 90 + 90) % 90 - 25, ac = (((k * .377) % 1) - .5) * 22, up = (((k * .71) % 1) - .5) * 12;
+      const gr = typeof RUSH !== 'undefined' && RUSH && RUSH.gear > 0 ? Math.min(RUSH.gear, 12) : 0, ns = 16 + Math.round(16 * gr / 12);  // denser with the speed gear: 16 at gear 0 to 32 at gear 12
+      for (let k = 0; k < ns && PN < PM; k++) { const al = ((((k * .618) % 1) * 90 - RPH) % 90 + 90) % 90 - 25, ac = (((k * .377) % 1) - .5) * 22, up = (((k * .71) % 1) - .5) * 12;
         put(G.x + dx * al + dz * ac, Math.min(-8.5, G.y + up), G.z + dz * al - dx * ac, 1.6, dx * v6, 0, dz * v6, 14); } }
     for (let i = 0; i < ST.length && PN < PM; i++) { const s = ST[i]; put(s.x, s.y, s.z, .38, s.vx, s.vy, s.vz, 3); }  // stolen fish: drawn as loose fish (kind 3)
     return PN; }
