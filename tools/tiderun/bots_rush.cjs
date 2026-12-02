@@ -16,7 +16,7 @@ const fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
 const { buildPage, caveSrc, initScript, worldLib, ROOT, med, f1, mmss } = require('./bots.cjs');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i < 0 ? d : process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[i + 1] : true; };
-const BOTS = String(arg('bots', 'line,steady,idle')).split(','), NRUN = +arg('runs', 3), MAXRUN = +arg('maxrun', 600), VIEW = +arg('view', 120), DATE = String(arg('date', '2026-12-02'));
+const BOTS = String(arg('bots', 'line,steady,idle')).split(','), NRUN = +arg('runs', 3), MAXRUN = +arg('maxrun', 360), VIEW = +arg('view', 120), DATE = String(arg('date', '2026-12-02'));
 const OUT = path.resolve(ROOT, arg('out', 'tools/tiderun/bot_out')), REPORT = path.resolve(ROOT, arg('report', 'tools/tiderun/bot_rush_report.md')), QUIET = !!arg('quiet', false), DIVE = arg('dive', null);
 const say = (...a) => { if (!QUIET) console.log(...a); };
 
@@ -31,15 +31,15 @@ function rushLib(cfg) {
   const dist = () => { const X = RUSH(); if (X && X.dist != null) return X.dist; const q = seg(G().x, G().z); return q ? q.s : G().dist; };
   const tier = () => { const X = RUSH(); return X && X.tier != null ? X.tier : Math.floor(Math.max(0, dist()) / 600); };
   const PK = { 1: 'gate', 2: 'boulder', 3: 'bar', 4: 'arch', 5: 'spire', 6: 'column', 7: 'mesa' };
-  // clear lines of the obstacle sets (spec: ROAD.clearLine(i)), normalised to { i, s, pts }
-  function clearLines() { const R = ROAD(); if (!R || typeof R.clearLine !== 'function') return null; const L = H.cl || (H.cl = []);
-    for (let i = L.length; i < L.length + 50 && i < 5000; i++) { let c; try { c = R.clearLine(i); } catch (e) { note('ROAD.clearLine threw: ' + e.message); break; } if (!c) break;
-      const pts = Array.isArray(c) ? c : c.pts || c.line || null; if (!pts || !pts.length) { L.push({ i, s: c.s ?? c.s0 ?? null, pts: [] }); continue; }
-      const p0 = pts[0], q = seg(p0[0], p0[2]); L.push({ i, s: c.s ?? c.s0 ?? (q ? q.s : null), s1: c.s1 ?? null, pts }); } return L; }
-  function lineDist(x, y, z) { const L = clearLines(); let best = null; if (L) for (const c of L) { if (!c.pts.length) continue; for (let k = 0; k + 1 < c.pts.length || k === 0; k++) { const A = c.pts[k], B = c.pts[Math.min(k + 1, c.pts.length - 1)];
-        const ex = B[0] - A[0], ey = B[1] - A[1], ez = B[2] - A[2], t = clamp(((x - A[0]) * ex + (y - A[1]) * ey + (z - A[2]) * ez) / Math.max(ex * ex + ey * ey + ez * ez, 1e-6), 0, 1), d = Math.hypot(x - A[0] - ex * t, y - A[1] - ey * t, z - A[2] - ez * t);
-        if (best == null || d < best.d) best = { d, set: c.i, src: 'clearLine' }; if (k + 1 >= c.pts.length) break; } }
-    if (best && best.d < 60) return best; const q = seg(x, z), C = q ? cen(q.s) : null; return C ? { d: Math.hypot(x - C.x, y - (C.y ?? y), z - C.z), set: null, src: 'cen' } : best; }
+  // obstacle sets: ROAD.rushSets() is the ground truth ({ s, type, axis: 'h'|'v', v, i, ... }); only the sets already generated are read
+  const sets = () => { const R = ROAD(); try { return R && R.rushSets ? R.rushSets() : null; } catch (e) { note('ROAD.rushSets threw: ' + e.message); return null; } };
+  const clC = new Map(); function clearLine(i) { if (clC.has(i)) return clC.get(i); const R = ROAD(); let c = null; try { c = R && R.clearLine ? R.clearLine(i) : null; } catch (e) { note('ROAD.clearLine threw: ' + e.message); }
+    const pts = c ? (Array.isArray(c) ? c : c.pts || null) : null; clC.set(i, pts); return pts; }
+  const nearSet = s => { const L = sets(); if (!L || !L.length) return null; let b = null; for (const q of L) if (!b || Math.abs(q.s - s) < Math.abs(b.s - s)) b = q; return b; };
+  function lineDist(x, y, z) { const q = seg(x, z), st = q ? nearSet(q.s) : null, pts = st ? clearLine(st.i) : null; let best = null;
+    if (pts) for (let k = 0; k + 1 < pts.length; k++) { const A = pts[k], B2 = pts[k + 1], ex = B2[0] - A[0], ey = B2[1] - A[1], ez = B2[2] - A[2], t = clamp(((x - A[0]) * ex + (y - A[1]) * ey + (z - A[2]) * ez) / Math.max(ex * ex + ey * ey + ez * ez, 1e-6), 0, 1), d = Math.hypot(x - A[0] - ex * t, y - A[1] - ey * t, z - A[2] - ez * t);
+      if (!best || d < best.d) best = { d, set: st.i, type: st.type, axis: st.axis, src: 'clearLine' }; }
+    if (best) return best; const C = q ? cen(q.s) : null; return C ? { d: Math.hypot(x - C.x, y - (C.y ?? y), z - C.z), set: null, src: 'cen' } : null; }
   function cause(x, y, z) { const m = M(), g = G(); let b = { d: 99, c: 'unknown' }; const t = (d, c, id) => { if (d < b.d) b = { d, c, id }; };
     for (const p of m.PRM) { if (Math.abs(p.x - x) > 30 || Math.abs(p.z - z) > 30) continue; t(m.primDist(p, x, y, z), (p.road ? '' : 'scenery ') + (PK[p.k] || 'prim' + p.k)); }
     if (!g.violet) for (const j of m.JEL) { if (Math.abs(j.x - x) > 6 || Math.abs(j.z - z) > 6) continue; t(Math.min(Math.hypot(j.x - x, (j.y - y) * 1.2, j.z - z) - j.r, Math.hypot(j.x - x, y - clamp(y, j.y - 4, j.y), j.z - z) - .55), j.hz ? 'jelly curtain' : 'jelly'); }
@@ -47,30 +47,28 @@ function rushLib(cfg) {
     const hd = m.hardDist(x, y, z); if (hd < b.d - .3) b = { d: hd, c: 'other (whale/ship)' }; return b; }
 
   // ---- runs and hooks
-  function newRun() { if (H.R && !H.R.done) endRun('abandoned'); H.R = { idx: H.runs.length + 1, bot: cfg.bot, hits: [], shield: [], hints: [], speed: [], nextV: 0, tells: [], obs: new Map(), clamp: [], sets: 0, opens: [], beat: null, over: [], max: { prims: 0, jel: 0, fish: 0 }, err: [], done: 0, lastN: 0, pend: null };
+  function newRun() { if (H.R && !H.R.done) endRun('abandoned'); H.R = { idx: H.runs.length + 1, bot: cfg.bot, hits: [], shield: [], hints: [], speed: [], nextV: 0, tells: [], obs: new Map(), clamp: [], sets: 0, opens: [], beat: null, over: [], setT: new Map(), max: { prims: 0, jel: 0, fish: 0 }, err: [], done: 0, lastN: 0, pend: null };
     H.runs.push(H.R); Object.assign(B, { hist: [], tgt: null, prevYaw: null, cmd: [] }); }
   window.__onEv = (k, v) => { if (k === 'startRun') newRun(); else if (k === 'runOver' && H.R) H.R.overCause = v; };
   window.__onHint = (t) => { const R = H.R; if (R && t && !R.done) R.hints.push({ t: r1(G().t), text: String(t).slice(0, 140) }); };
   function hit(kind, lost, px, py, pz) { const R = H.R, g = G(); if (!R || R.done) return; const c = cause(px, py, pz), L = lineDist(g.x, g.y, g.z);
-    R.hits.push({ t: r1(g.t), s: Math.round(dist()), kind, obstacle: c.c, tail: lost, ended: false, line: L ? r1(L.d) : null, lineSrc: L ? L.src : null, set: L ? L.set : null, onLine: !!(L && L.d < 2.5), pos: [r1(g.x), r1(g.y), r1(g.z)] });
+    const bar = M().PRM.filter(p => p.k === 3 && Math.hypot(p.x - g.x, p.z - g.z) < 30).map(p => [r1(p.y - p.b1), r1(p.y + p.b1)])[0] || null;
+    R.hits.push({ t: r1(g.t), s: Math.round(dist()), kind, y: r1(g.y), lift: r1(g.lift || 0), assist: r1(g.assist || 0), idle: r1(g.idle || 0), bar, obstacle: c.c, set: L && L.set != null ? L.set : null, setType: L ? L.type : null, tail: lost, nL: M().nL, after: [], ended: false, line: L ? r1(L.d) : null, lineSrc: L ? L.src : null, onLine: !!(L && L.d < 2.5), pos: [r1(g.x), r1(g.y), r1(g.z)] });
     if (lost > 0) R.pend = { t: g.t, i: R.hits.length - 1 }; }
-  window.__onRam = (hdi, lost) => { const g = G(); hit('head', lost, g.x, g.y, g.z); };
-  window.__onCut = (k, why) => { const g = G(), m = M(); if (k === 0) return;  // cut(0) is the head hit, already logged by __onRam
+  window.__onRush = (type, n) => { const g = G(); H.rushHook = 1; hit(type || 'crash', n, g.x, g.y, g.z); };
+  window.__onRam = (hdi, lost) => { if (H.rushHook || D().DIVES[G().di].rush) return; const g = G(); hit('head', lost, g.x, g.y, g.z); };
+  window.__onCut = (k, why) => { const g = G(), m = M(); if (k === 0 || why === 'hard') return;  // cut(0) is the head hit, already logged by __onRam
     hit('tail', g.n - k, m.TF[k * 3], m.TF[k * 3 + 1], m.TF[k * 3 + 2]); };
-  function endRun(why) { const R = H.R; if (!R || R.done) return; const g = G(); R.done = 1; R.len = r1(g.t); R.cause = why || R.overCause || (D().RUN && D().RUN.cause) || '?'; R.dist = Math.round(dist()); R.tier = tier(); R.score = g.score;
-    const last = R.hits[R.hits.length - 1]; if (last && g.t - last.t < .5 && why !== 'cap') last.ended = true;
+  function endRun(why) { const R = H.R; if (!R || R.done) return; const g = G(); R.done = 1; R.len = r1(g.t); R.cause = R.capped ? 'capped' : why || R.overCause || (D().RUN && D().RUN.cause) || '?'; R.dive = D().DIVES[g.di].n; R.dist = Math.round(dist()); R.tier = tier(); R.score = g.score;
+    const last = R.hits[R.hits.length - 1]; if (last && g.t - last.t < .5 && !R.capped) last.ended = true;
     if (R.speed.length && R.speed[R.speed.length - 1][0] < R.len) R.speed.push([R.len, r1(g.v), r1(dist())]);
     for (const o of R.obs.values()) if (o.seen != null && o.min < 8 && o.tc != null) R.tells.push({ k: o.k, seen: o.seen, closest: o.tc, lead: r1(o.tc - o.seen), min: r1(o.min), s: o.s });
-    // obstacle sets = obstacles near the road grouped by 1 s of travel along s (v from rushV, else 20 m/s)
-    { const vAt = s2 => { try { return M().rushV ? M().rushV(s2) : 20; } catch (e) { return 20; } }, ob = [...R.obs.values()].filter(o => o.pk != null && o.rd != null && o.rd < 40).sort((a, b) => a.ps - b.ps), sets = [];
-      for (const o of ob) { const l = sets[sets.length - 1]; if (l && o.ps - l.s1 < vAt(o.ps)) { l.s1 = o.ps; l.k.push(o.pk); } else sets.push({ s0: o.ps, s1: o.ps, k: [o.pk] }); }
-      const V = new Set([3]), Hk = new Set([1, 2, 5, 6]);  // bars: duck under / climb over; pillars, boulders, spires, columns: go round
-      R.twoAxis = sets.filter(q => q.k.some(k => V.has(k)) && q.k.some(k => Hk.has(k))).map(q => ({ s0: Math.round(q.s0), s1: Math.round(q.s1), kinds: [...new Set(q.k.map(k => PK[k] || k))] }));
-      const yawAt = s2 => { const a = cen(s2), b = cen(s2 + 4); return a && b ? Math.atan2(b.x - a.x, b.z - a.z) : null; };
-      R.afterBend = []; for (const q of sets) { const v = vAt(q.s0), sA = q.s0 - 1.5 * v; let turn = 0, prev = yawAt(sA - 20);
-        for (let s2 = sA - 20; s2 <= q.s0; s2 += 5) { const y = yawAt(s2); if (y != null && prev != null) turn = Math.max(turn, Math.abs(wrapA(y - yawAt(sA - 20)))); }
-        const t2 = Math.abs(wrapA((yawAt(q.s0) ?? 0) - (yawAt(sA) ?? 0))); if (t2 > 30 * Math.PI / 180) R.afterBend.push({ s: Math.round(q.s0), turn: Math.round(t2 * 180 / Math.PI), window: Math.round(1.5 * v) }); }
-      R.setsSeen = sets.length; }
+    // set-level checks from ROAD.rushSets (the ground truth): neighbouring sets of different axes within 1.0 s of travel, sets within 1.5 s after a bend
+    { const L = (sets() || []).filter(q => q.s <= R.dist + 10), vAt = q => q.v || (M().rushV ? M().rushV(q.s) : 20); R.mix = []; R.afterBend = [];
+      for (let k = 1; k < L.length; k++) { const a2 = L[k - 1], b2 = L[k]; if (a2.axis !== b2.axis && b2.s - a2.s < vAt(a2) * 1.0) R.mix.push({ s0: Math.round(a2.s), s1: Math.round(b2.s), a: a2.type + '/' + a2.axis, b: b2.type + '/' + b2.axis, gap: r1((b2.s - a2.s) / vAt(a2)) }); }
+      const yawAt = s2 => { const a3 = cen(s2), b3 = cen(s2 + 4); return a3 && b3 ? Math.atan2(b3.x - a3.x, b3.z - a3.z) : null; };
+      for (const q of L) { const w = 1.5 * vAt(q), y0 = yawAt(q.s - w), y1 = yawAt(q.s); if (y0 != null && y1 != null && Math.abs(wrapA(y1 - y0)) > 30 * Math.PI / 180) R.afterBend.push({ s: Math.round(q.s), type: q.type, turn: Math.round(Math.abs(wrapA(y1 - y0)) * 180 / Math.PI), window: Math.round(w) }); }
+      R.setTells = [...R.setT.values()].filter(o => o.at != null); delete R.setT; }
     delete R.obs; delete R.pend; }
   H.endRun = endRun;
   function observe() { const R = H.R; if (!R || R.done) return; const g = G(), m = M(); if (g.st === 'runover') { endRun(); return; } if (g.st !== 'play') return; const t = g.t, s = dist();
@@ -78,10 +76,15 @@ function rushLib(cfg) {
     { const q = seg(g.x, g.z), b = q ? String(q.beat || '') : ''; if (b !== R.beat) { if (/open/i.test(b)) R.opens.push(r1(t)); R.beat = b; } }
     if (m.rushV && !(g.dashT > 0)) { let rv = null; try { rv = m.rushV(s); } catch (e) {} if (rv != null && g.v > rv + .5) { const l = R.over[R.over.length - 1]; if (l && t - l.t1 < .2) { l.t1 = r1(t); l.max = Math.max(l.max, r1(g.v - rv)); } else R.over.push({ t: r1(t), t1: r1(t), s: Math.round(s), v: r1(g.v), rv: r1(rv), max: r1(g.v - rv) }); } }
     R.max.prims = Math.max(R.max.prims, m.PRM.length); R.max.jel = Math.max(R.max.jel, m.JEL.length); R.max.fish = Math.max(R.max.fish, m.nW);
+    for (const h of R.hits) if (h.after.length < 3) { const dtH = t - h.t, want = [1 / 30 + .001, .2, 1][h.after.length]; if (dtH >= want) h.after.push([r1(dtH), g.n, m.nL]); }
     // shield: after a hit that scattered the tail, how long until 1 and 5 fish are back
     if (R.pend) { const h = R.hits[R.pend.i]; if (h.back1 == null && g.n >= 1) h.back1 = r1(t - R.pend.t); if (h.back5 == null && g.n >= 5) { h.back5 = r1(t - R.pend.t); R.shield.push({ t: h.t, back1: h.back1, back5: h.back5 }); R.pend = null; } }
     // obstacle sets passed (by clear line s)
-    const CL = clearLines(); if (CL) R.sets = CL.filter(c => c.s != null && c.s < s).length;
+    { const L = sets(); if (L) { R.sets = L.filter(q => q.s < s).length;
+        // tell lead per set: first frame its point is within view range ahead (straight line) -> the frame the swimmer passes its s
+        for (const q of L) { if (q.s < s - 5 || q.s > s + cfg.view * 2) continue; let o = R.setT.get(q.i); const P2 = cen(q.s); if (!P2) continue;
+          if (!o) { const dd = Math.hypot(P2.x - g.x, P2.z - g.z), ah = (P2.x - g.x) * Math.sin(g.yaw) + (P2.z - g.z) * Math.cos(g.yaw) > 0; if (dd < cfg.view && ah) R.setT.set(q.i, o = { i: q.i, type: q.type, axis: q.axis, s: Math.round(q.s), seen: r1(t), at: null }); }
+          if (o && o.at == null && s >= q.s) { o.at = r1(t); o.lead = r1(t - o.seen); } } } }
     // tell lead: first frame an obstacle is within view range ahead -> its closest approach
     const fx = Math.sin(g.yaw), fz = Math.cos(g.yaw), seen = (key, k, x, z, dd, sx, pk) => { let o = R.obs.get(key); const ahead = (x - g.x) * fx + (z - g.z) * fz > 0, cd = Math.hypot(x - g.x, z - g.z);
       if (!o) { if (!(ahead && cd < cfg.view)) return; const q = seg(x, z); o = { k, seen: r1(t), min: 1e9, tc: null, s: Math.round(sx), pk: pk == null ? null : pk, ps: q ? q.s : null, rd: q ? q.d : null }; R.obs.set(key, o); } if (dd < o.min) { o.min = dd; o.tc = r1(t); } };
@@ -98,10 +101,8 @@ function rushLib(cfg) {
   const gauss = () => Math.sqrt(-2 * Math.log(brnd() + 1e-9)) * Math.cos(2 * Math.PI * brnd());
   const key = (code, up = true) => { window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true })); if (up) window.dispatchEvent(new KeyboardEvent('keyup', { code, key: code, bubbles: true })); };
   const B = H.bot = { mode: cfg.bot, hist: [], nz: [0, 0], prevYaw: null, cmd: [], hover: 0, retryAt: 0, label: '' };
-  function aimPoint(P) { const s = (() => { const q = seg(P.x, P.z); return q ? q.s : 0; })(), v = Math.max(P.v, 8), look = Math.max(15, .9 * v);
-    const CL = clearLines(); if (CL) { const c = CL.find(c => c.s != null && c.s > s - 5 && c.s < s + 1.6 * v && c.pts.length); if (c) { let best = c.pts[c.pts.length - 1];
-        for (const p of c.pts) { const q = seg(p[0], p[2]); if (q && q.s > s + 6) { best = p; break; } } B.label = 'clear line #' + c.i; return { x: best[0], y: best[1], z: best[2] }; } }
-    const C = cen(s + look); B.label = C ? 'racing line' : ''; return C; }
+  function aimPoint(P) { const q = seg(P.x, P.z), s2 = q ? q.s : 0, v = Math.max(P.v, 8), look = Math.max(15, .9 * v), st = nearSet(s2 + look);
+    const C = cen(s2 + look); B.label = st && Math.abs(st.s - s2) < 2 * v ? 'set #' + st.i + ' ' + st.type : C ? 'racing line' : ''; return C; }
   function point(tx, ty) { const m = M(), sens = (m.ST && m.ST.sens) || 1, inv = m.ST && m.ST.inv ? -1 : 1;
     const cx = clamp(Math.sign(tx) * (.06 + Math.abs(tx) * .42) / sens + B.nz[0], -1, 1), cy = clamp(-inv * Math.sign(ty) * (.06 + Math.abs(ty) * .42) / sens + B.nz[1], -1, 1);
     document.body.dispatchEvent(new PointerEvent('pointermove', { clientX: (cx + 1) / 2 * innerWidth, clientY: (cy + 1) / 2 * innerHeight, pointerType: 'mouse', pointerId: 1, bubbles: true })); }
@@ -121,7 +122,7 @@ function rushLib(cfg) {
     if (g.st === 'play' && B.mode !== 'idle') steer(dt); else { B.hist.length = 0; B.cmd.length = 0; B.prevYaw = null; } };
   H.run = n => { const d = D(); for (let i = 0; i < n; i++) { window.__vt.adv(1000 / 30);
       try { H.botTick(1 / 30); window.__GAME.frame(1 / 30, W.cam); window.__GAME.uni(W.UF); observe(); } catch (e) { const s = String(e && e.stack || e).slice(0, 500); (H.ferr = H.ferr || []).push(s); if (H.R) H.R.err.push(s); if (H.ferr.length > 20) break; }
-      if (H.R && !H.R.done && d.G.st === 'play' && d.G.t > cfg.maxrun) d.runOver('cap'); }
+      if (H.R && !H.R.done && d.G.st === 'play' && d.G.t > cfg.maxrun) { H.R.capped = 1; const m = M(); if (d.DIVES[d.G.di].rush && m.rushOver) m.rushOver('cap'); else d.runOver('cap'); } }
     const g = d.G; return { st: g.st, runs: H.runs.length, done: H.runs.length >= cfg.runs && H.R && H.R.done, t: g.t, ferr: (H.ferr || []).length, tier: H.R ? tier() : 0, label: B.label }; };
   H.rushIndex = () => D().DIVES.findIndex(d => d.rush);
   H.start = i => { if (i == null) i = H.rushIndex(); D().startDive(i); };
@@ -150,33 +151,36 @@ async function playBot(br, T, cave, bot) {
 
 function anomalies(bot, r, i) { const A = [], add = (k, msg) => A.push({ bot, run: i + 1, k, msg });
   for (const h of r.hits) if (bot === 'line' && h.onLine) add('unavoidable hit', `line bot hit ${h.obstacle} at t=${h.t} (s ${h.s}) while ${h.line} m from the ${h.lineSrc === 'clearLine' ? 'clear line of set #' + h.set : 'racing line (no ROAD.clearLine)'}`);
-  if (r.len < 20 && /light|hit|crash|shield|empty|dead|rush/i.test(String(r.cause)) || (r.len < 20 && r.hits.some(h => h.ended))) add('early death', `run ended at t=${r.len} s (${r.cause})`);
+  if (r.len < 20 && r.cause !== 'capped' && r.cause !== 'harness stop') add('early death', `run ended at t=${r.len} s (${r.cause})`);
   for (let a = 0; a < r.hits.length; a++) { let b = a; while (b + 1 < r.hits.length && r.hits[b + 1].t - r.hits[a].t <= 3) b++; if (b - a + 1 > 2) { add('hit cluster', `${b - a + 1} hits within 3 s from t=${r.hits[a].t}: ${r.hits.slice(a, b + 1).map(h => h.obstacle).join(', ')}`); a = b; } }
-  if (r.len < 15 && r.cause !== 'harness stop' && r.cause !== 'cap') add('death in the first 15 s', `run ended at t=${r.len} s (${r.cause}): the revised spec says no run can end before 15 s`);
+  if (r.len < 15 && r.cause !== 'harness stop' && r.cause !== 'capped') add('death in the first 15 s', `run ended at t=${r.len} s (${r.cause}): the revised spec says no run can end before 15 s`);
   { const T = [0, ...(r.opens || []), r.len]; for (let k = 1; k < T.length; k++) if (T[k] - T[k - 1] > 40) add('openings too far apart', `${f1(T[k] - T[k - 1])} s between ${k === 1 ? 'the start' : 'an Opening at t=' + T[k - 1]} and ${k === T.length - 1 ? 'the end of the run' : 'the next at t=' + T[k]} (max 40 s)`); }
   for (const o of r.over || []) add('speed above rushV', `t=${o.t}–${o.t1} at s ${o.s}: ${o.v} m/s vs rushV ${o.rv} (up to +${o.max})`);
-  for (const q of r.twoAxis || []) add('two-axis obstacle set', `s ${q.s0}–${q.s1}: ${q.kinds.join(' + ')} (a bar to duck/climb and a pillar to go round in one set)`);
-  for (const q of r.afterBend || []) add('set right after a bend', `obstacle set at s ${q.s} follows a ${q.turn}° bend within 1.5 s of travel (${q.window} m)`);
-  for (const o of r.tells) if (o.lead < 2.5) add('short tell', `${o.k} at s ${o.s}: first within ${VIEW} m at t=${o.seen}, closest (${o.min} m) at t=${o.closest}: lead ${o.lead} s`);
-  if (bot === 'idle' && r.len < 60 && r.cause !== 'harness stop') add('idle under 60 s', `idle run lasted ${r.len} s (${r.cause})`);
+  for (const q of r.mix || []) add('mixed-axis sets within 1 s', `sets at s ${q.s0} (${q.a}) and ${q.s1} (${q.b}) are ${q.gap} s apart at design speed (min 1.0 s)`);
+  for (const o of r.setTells || []) if (o.lead < 2.5) add('short set tell', `set #${o.i} ${o.type} at s ${o.s}: within ${VIEW} m at t=${o.seen}, passed at t=${o.at}: lead ${o.lead} s`);
+  for (const q of r.afterBend || []) add('set right after a bend', `${q.type} set at s ${q.s} follows a ${q.turn}° bend within 1.5 s of travel (${q.window} m)`);
+  for (const o of r.tells) if (o.lead < 2.5 && !(r.setTells || []).length) add('short tell', `${o.k} at s ${o.s}: first within ${VIEW} m at t=${o.seen}, closest (${o.min} m) at t=${o.closest}: lead ${o.lead} s`);
+  if (bot === 'idle' && r.len < 60 && r.cause !== 'harness stop' && r.cause !== 'capped') add('idle under 60 s', `idle run lasted ${r.len} s (${r.cause})`);
   for (const c of r.clamp) add('clamp fights input', `t=${c.t}–${c.t1}: input turn ${c.tx} held, yaw did not move, heading ${c.off}° off the canyon (inside the ±70° clamp)`);
   for (const e of r.err) add('page error', e.split('\n')[0]);
   return A; }
 
 function report(res, skipped) { const L = ['# Riptide (Canyon Rush) bot playtests', '', `Generated by \`node tools/tiderun/bots_rush.cjs\` (${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC, game date ${DATE}, ${NRUN} runs per bot, view range ${VIEW} m, run cap ${MAXRUN} s). Same fake world as \`bots.cjs\`.`, ''];
   if (skipped) { L.push('**Skipped:** this build has no `DIVES` entry with `rush: 1` (Riptide / Canyon Rush, `lt_features/canyonrush_spec.md`, is not merged yet). Nothing was played.', ''); return L.join('\n'); }
-  const first = Object.values(res)[0]; L.push(`Played: **${first.dive}**${DIVE != null ? ' (forced with --dive: harness self-test, not the rush mode)' : ''}.`, '');
+  const first = Object.values(res)[0]; L.push(`Played: **${[...new Set(Object.values(res).flatMap(o => o.runs.map(r => r.dive)))].join(', ')}**${DIVE != null ? ' (forced with --dive: harness self-test, not the rush mode)' : ''}.`, '');
   const notes = [...new Set(Object.values(res).flatMap(o => o.notes))]; if (notes.length) L.push('Interface notes: ' + notes.join('; '), '');
-  L.push('## Per-bot medians', '', '| bot | run length | distance | tier | hits/min | runs ended by a hit | shield back to 5 fish | min tell lead | target | met |', '|---|---|---|---|---|---|---|---|---|---|');
+  L.push('## Per bot: run 1 and the retries', '', 'Capped runs (the ' + MAXRUN + ' s cap) are reported as "capped", not as deaths. Worst opening gap = the longest stretch between Openings (from the start, to the end), at the bot\'s own speed.', '',
+    '| bot | runs | run length (median) | distance | tier | hits | ends | worst opening gap | shield back to 5 fish | min set tell lead | target | met |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
   const TG = { idle: ['≥ 60 s', S => med(S.map(s => s.len)) >= 60], steady: ['2–4 min', S => { const m = med(S.map(s => s.len)); return m >= 120 && m <= 240; }], line: ['tier ≥ 8', S => Math.max(...S.map(s => s.tier)) >= 8] };
-  for (const [bot, o] of Object.entries(res)) { const S = o.runs; const tg = TG[bot];
-    L.push(`| ${bot} | ${mmss(med(S.map(r => r.len)))} | ${f1(med(S.map(r => r.dist)))} m | ${f1(med(S.map(r => r.tier)))} | ${f1(med(S.map(r => r.hits.length / Math.max(r.len, 1) * 60)))} | ${S.filter(r => r.hits.some(h => h.ended)).length}/${S.length} | ${f1(med(S.flatMap(r => r.shield.map(x => x.back5))))} s | ${f1(Math.min(...S.flatMap(r => r.tells.map(x => x.lead)), Infinity))} s | ${tg ? tg[0] : '–'} | ${tg ? (tg[1](S) ? 'yes' : '**no**') : '–'} |`); }
+  const og = r => { const T = [0, ...(r.opens || []), r.len]; let w = 0; for (let k = 1; k < T.length; k++) w = Math.max(w, T[k] - T[k - 1]); return w; };
+  for (const [bot, o] of Object.entries(res)) for (const [lab, S] of [['run 1', o.runs.slice(0, 1)], ['retries', o.runs.slice(1)]]) { if (!S.length) continue; const tg = TG[bot], ends = {}; for (const r of S) ends[r.cause] = (ends[r.cause] || 0) + 1;
+    L.push(`| ${bot} | ${lab} (${S.length}) | ${mmss(med(S.map(r => r.len)))} | ${f1(med(S.map(r => r.dist)))} m | ${f1(med(S.map(r => r.tier)))} | ${S.map(r => r.hits.length).join(', ')} | ${Object.entries(ends).map(([k, v]) => v + '× ' + k).join(', ')} | ${f1(Math.max(...S.map(og)))} s | ${f1(med(S.flatMap(r => r.shield.map(x => x.back5))))} s | ${f1(Math.min(...S.flatMap(r => (r.setTells || []).map(x => x.lead)), Infinity))} s | ${tg ? tg[0] : '–'} | ${tg ? (tg[1](S) ? 'yes' : '**no**') : '–'} |`); }
   const AN = []; for (const [bot, o] of Object.entries(res)) { o.runs.forEach((r, i) => AN.push(...anomalies(bot, r, i))); for (const e of [...o.errs, ...o.terr]) AN.push({ bot, run: '-', k: 'page error', msg: String(e).split('\n')[0].slice(0, 300) }); }
   L.push('', '## Anomalies', ''); if (!AN.length) L.push('None.'); else { const by = {}; for (const a of AN) (by[a.k] = by[a.k] || []).push(a); for (const [k, l] of Object.entries(by)) { L.push(`### ${k} (${l.length})`, ''); for (const a of l.slice(0, 25)) L.push(`- **${a.bot} run ${a.run}**: ${a.msg}`); if (l.length > 25) L.push(`- … ${l.length - 25} more`); L.push(''); } }
-  for (const [bot, o] of Object.entries(res)) { L.push(`## ${bot}`, '', '| run | length | end | distance | tier | hits | sets passed (clearLine / seen) | openings | max prims/jellies/fish | hints |', '|---|---|---|---|---|---|---|---|---|---|');
-    o.runs.forEach((r, i) => L.push(`| ${i + 1} | ${mmss(r.len)} | ${r.cause} | ${r.dist} m | ${r.tier} | ${r.hits.length} | ${r.sets} / ${r.setsSeen ?? '–'} | ${(r.opens || []).length} | ${r.max.prims}/${r.max.jel}/${r.max.fish} | ${r.hints.length} |`)); L.push('');
+  for (const [bot, o] of Object.entries(res)) { L.push(`## ${bot}`, '', '| run | mode | length | end | distance | tier | hits | sets passed | openings | max prims/jellies/fish | hints |', '|---|---|---|---|---|---|---|---|---|---|---|');
+    o.runs.forEach((r, i) => L.push(`| ${i + 1} | ${r.dive} | ${mmss(r.len)} | ${r.cause} | ${r.dist} m | ${r.tier} | ${r.hits.length} | ${r.sets} | ${(r.opens || []).length} | ${r.max.prims}/${r.max.jel}/${r.max.fish} | ${r.hints.length} |`)); L.push('');
     o.runs.forEach((r, i) => { L.push(`<details><summary>${bot} run ${i + 1}</summary>`, '');
-      L.push('- hits: ' + (r.hits.map(h => `${h.t}s s${h.s} ${h.obstacle} (${h.kind}, tail ${h.tail}${h.ended ? ', ENDED the run' : ''}, ${h.line} m from the ${h.lineSrc || '?'} line)`).join('; ') || 'none'));
+      L.push('- hits: ' + (r.hits.map(h => `${h.t}s s${h.s} ${h.obstacle}${h.setType ? ' [set #' + h.set + ' ' + h.setType + ']' : ''} (${h.kind}, tail ${h.tail}→${(h.after || []).map(a => a[1]).join('/')}${h.ended ? ', ENDED the run' : ''}, ${h.line} m from the ${h.lineSrc || '?'} line)`).join('; ') || 'none'));
       L.push('- shield rebuilds (1 / 5 fish back): ' + (r.shield.map(x => `${x.t}s: ${x.back1} / ${x.back5} s`).join(', ') || 'none'));
       L.push('- speed every 5 s (m/s @ m): ' + r.speed.map(x => `${x[1]}@${x[2]}`).join(' '));
       L.push(`- tells (obstacles passed within 8 m): ${r.tells.length}, lead min ${f1(Math.min(...r.tells.map(x => x.lead), Infinity))} s, median ${f1(med(r.tells.map(x => x.lead)))} s`);
