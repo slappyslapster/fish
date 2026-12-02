@@ -1,9 +1,9 @@
 // Lumen Tide anonymous counters (Cloudflare Worker + D1).
-// The game calls  <worker-url>/?e=boot|nogpu|run_end&r=<reason>&b=<browser>&o=<os>
-// run_end (Tide Run over): r is the run length bucket, so the owner sees the run-length distribution
+// The game calls  <worker-url>/?e=boot|nogpu|run_end|rush_end&r=<reason>&b=<browser>&o=<os>
+// run_end (Tide Run over) and rush_end (Riptide over): r is the run length bucket, so the owner sees the run-length distribution
 // Stored per day: event, reason, browser family, OS family and a count. No IDs, no cookies, no IP addresses.
 const OK = {
-  e: ['boot', 'nogpu', 'run_end'],
+  e: ['boot', 'nogpu', 'run_end', 'rush_end'],
   r: ['', 'nogpu', 'noadapter', 'nodevice', 'lost', '<1m', '1-3', '3-6', '6-10', '10+'],
   b: ['chrome', 'edge', 'firefox', 'safari', 'opera', 'samsung', 'other'],
   o: ['windows', 'mac', 'linux', 'chromeos', 'android', 'ios', 'other'],

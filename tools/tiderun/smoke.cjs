@@ -18,6 +18,15 @@ if (arg('fake-road')) fs.writeFileSync(path.join(T, 'game/road.js'), `var ROAD =
         if (q % 4 === 0) o.push({ k: 'ring', x, y: -20, z: s, nx: 0, nz: 1, rad: 5, m: q % 8 === 0 ? 2 : 1 }); else o.push({ k: 'fish', pts: [...Array(8)].map((_, i) => [x, -20, s - 20 + i * 2.5]) });
         if (q % 5 === 0) o.push({ k: 'haz', type: 'urchin', x: x + 15, y: -34, z: s }); } return o; },
     ahead(x, z, d) { const s = Math.max(0, z) + d; return { x: cx(s), y: -20, z: s }; } }; })();`);
+// --rush: Riptide on a fake straight canyon (+z): beats run 300 m / squeeze 150 / opening 150; fish strings and a gate every 200 m on the
+// line, and a spire ON the racing line every 500 m from s = 700, so the autopilot really gets hit (shedding, then the crash)
+const RUSHM = !!arg('rush');
+if (RUSHM) fs.writeFileSync(path.join(T, 'game/road.js'), `var ROAD = (() => { const B = s => { const r = ((s % 600) + 600) % 600; return r < 300 ? 'run' : r < 450 ? 'squeeze' : 'opening'; };
+  return { reset() {}, rtExp() { return 10; }, gmap() {}, cen(s) { return { x: 0, y: -22, z: s }; },
+    build() { for (let s = 700; s < 20000; s += 500) prim(5, 0, 0, s, -14, 2, 0, 0); },
+    seg(x, z) { const s = Math.max(0, z); return { beat: B(s), biome: 'canyon', zone: 1, tier: Math.floor(s / 600), s, d: Math.abs(x), dir: [0, 1], i: 0 }; },
+    spots(ci, cj) { const o = []; if (ci !== 0 && ci !== -1) return o; for (let s = cj * 600; s < cj * 600 + 600; s += 100) { if (s < 60) continue; if (s % 200 === 0) o.push({ k: 'ring', x: 0, y: -22, z: s, nx: 0, nz: 1, rad: 5, m: 2 }); else o.push({ k: 'fish', pts: [...Array(8)].map((_, i) => [0, -22, s - 20 + i * 2.5]) }); } return o; },
+    ahead(x, z, d) { return { x: 0, y: -22, z: Math.max(0, z) + d }; } }; })();`);
 if (arg('fake-haz')) fs.writeFileSync(path.join(T, 'game/hazards.js'), `var HAZ = (() => { let S = [];
   return { id: 0, reset() { S = []; }, build(s) { S = s; }, step() {}, push() { return [0, 0, 0]; }, lightMul() { return 1; },
     dist(x, y, z) { let d = 99; for (let i = 0; i < S.length; i++) { const e = Math.hypot(x - S[i].x, y - S[i].y, z - S[i].z) - 1.5; if (e < d) { d = e; this.id = i; } } return d; },
@@ -33,6 +42,7 @@ fs.writeFileSync(path.join(T, 'page.html'), html);
   pg.on('pageerror', e => errs.push(e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' '))); pg.on('console', m => { if (m.type() === 'error' && !/crazygames|ERR_|Failed to load/.test(m.text())) errs.push('console: ' + m.text()); });
   await pg.route('**/*', r => r.request().url().startsWith('file:') ? r.continue() : r.abort());
   await pg.goto('file://' + path.join(T, 'page.html') + '?debug&auto&lightloss&speed=' + (arg('speed', 8)));
+  const MODE = RUSHM ? 'd => d.rush' : 'd => d.run && !d.rush';
   await pg.evaluate(() => { const floor = () => (window.__dbg ? window.__dbg.G : null, -36), noop = () => ({});
     const A = { dev: { createBuffer: noop, queue: { writeBuffer() {} } }, SM: c => (window.__WGSL = c, {}), RP: noop, BL: noop, BG: noop, lC: {}, DT: {}, ADD: {}, PRE: {}, S_U: '', S_B: '', S_N: '', S_L: '',
       hS: (x, z, c) => -36 + 2 * Math.sin(x / 40) * Math.cos(z / 55), content(g) { window.__content = (window.__content || 0) + 1; window.__lastG = g; }, regen: async (g) => { window.__regen = (window.__regen || 0) + 1; window.__lastG = g; return { hS: A.hS, SDG: null }; },
@@ -44,14 +54,17 @@ fs.writeFileSync(path.join(T, 'page.html'), html);
     let prev = 0; for (const S of [...d.SCH].sort((a, b) => a.i0 - b.i0)) { if (S.i0 < prev || S.i0 + S.n > d.nW) bad.push('sch range ' + S.i0 + '+' + S.n + ' nW ' + d.nW); prev = S.i0 + S.n; } return bad; });
   const out = { errs };
   // 1. a full Tide Run from the menu
-  await wait(500); await pg.evaluate(() => window.__dbg.startDive(window.__dbg.DIVES.findIndex(d => d.run)));
+  await wait(500); await pg.evaluate(m => window.__dbg.startDive(window.__dbg.DIVES.findIndex(eval(m))), MODE);
   for (let i = 0; i < 40 && (await G()).state !== 'play'; i++) await wait(100);
   out.start = await G(); const trace = [], bad = new Set(); let st, t0 = Date.now();
+  if (RUSHM) out.early = await pg.evaluate(() => { const d = window.__dbg; d.G.n = 0; const ended = d.rushHit('test'); d.RUSH.grace = 0; return { ended, state: d.G.st, t: d.RUN.t }; });  // no run ends in its first 15 s
   while (Date.now() - t0 < +(arg('secs', 150)) * 1000) { await wait(400); st = await G(); for (const b of await check()) bad.add(b);
-    trace.push([st.state, st.run && st.run.t, st.run && st.run.light, st.run && st.run.zone, st.run && st.run.beat, st.score, st.tail, st.run && st.run.fish, st.run && st.run.rings, st.run && st.run.sch].join(' '));
+    if (RUSHM && st.rush) { trace.push([st.state, st.rush.t, 'm', st.rush.m, 'v', st.rush.v, '/', st.rush.vmax, 'gear', st.rush.gear, 'hits', st.rush.hits, 'tail', st.tail, 'gates', st.rush.rings, st.rush.beat, st.score].join(' ')); if (st.rush.v > st.rush.vmax + 4.5) bad.add('speed over the envelope ' + st.rush.v + ' > ' + st.rush.vmax); if (st.state === 'runover' && st.rush.t < 15) bad.add('ended before 15 s'); }
+    else trace.push([st.state, st.run && st.run.t, st.run && st.run.light, st.run && st.run.zone, st.run && st.run.beat, st.score, st.tail, st.run && st.run.fish, st.run && st.run.rings, st.run && st.run.sch].join(' '));
     if (st.state === 'gift') await pg.keyboard.press('Digit1');
     out.offRoad = (out.offRoad || []).concat(await pg.evaluate(() => { const G = window.__dbg.G, q = window.__dbg.roadSeg && window.__dbg.roadSeg(G.x, G.z); return q ? Math.round(q.d) : -1; }));
     if (st.state === 'runover') break; }
+  if (RUSHM && st.state !== 'runover') out.crash = await pg.evaluate(() => { const d = window.__dbg; d.G.n = 0; d.RUSH.grace = 0; const ended = d.rushHit('test'); return { ended, state: d.G.st, cause: d.RUN.cause }; });  // an empty shoal and a hit: the run ends
   out.items = await pg.evaluate(() => { const c = { ring: { on: 0, used: 0, off: 0, rej: 0 }, fish: { on: 0, used: 0, off: 0 }, haz: 0, whale: 0 }, ys = []; for (const C of window.__dbg.CELLS.values()) for (const it of C.items) { if (it.k === 'haz' || it.k === 'whale') { c[it.k]++; continue; } const b = c[it.k]; if (!b) continue; b[it.on ? 'on' : it.used ? 'used' : 'off']++; if (it.rej) b.rej++; if (it.k === 'ring' && it.rej && ys.length < 6) ys.push([Math.round(it.y), it.m, it.rad, Math.round(window.__dbg.gy(it.x, it.z)), +window.__dbg.hardDist(it.x, it.y, it.z).toFixed(1)]); } c.usedRingY = ys; const G = window.__dbg.G, q = typeof window.__roadSeg === 'function' ? window.__roadSeg(G.x, G.z) : null; c.offRoad = q ? Math.round(q.d) : null; c.ringItems = [...window.__dbg.CELLS.values()].flatMap(C => C.items.filter(i => i.k === 'ring').map(i => [Math.round(i.x), Math.round(i.z), i.m, i.on ? 1 : 0, i.used ? 1 : 0])).slice(0, 16); c.me = [Math.round(G.x), Math.round(G.z)]; c.rdbg = window.__dbg.RDBG; c.ringsInRange = window.__dbg.RINGS.map(R => Math.round(Math.hypot(R.x - G.x, R.z - G.z))); return c; });  // what the streamer made of the cells' items
   out.trace = trace.filter((_, k) => k % 8 === 0 || k === trace.length - 1); out.bad = [...bad]; out.end = st;
   out.overlay = await pg.evaluate(() => ({ title: document.querySelector('#ct').textContent, text: document.querySelector('#cs').innerText.slice(0, 400), btns: [...document.querySelectorAll('#cb button')].map(b => b.textContent) }));
