@@ -1,6 +1,6 @@
 Worker 5, 2026-12-02, from the logs below (game date 2026-12-02, DSEED 2220908350). Runs are deterministic: the same command gives the same report.
 
-**Against the plan's targets** (idle ≈ 2 min, typical ≈ 3 min, `?auto` ≈ 6 min): idle 2:41 median (7:09 on the first run, which has the starter line and the 15 s light hold), steady 3:26, greedy 3:15, auto 5:27. The light balance is close to the plan. But idle's retries end with **0 cash-ins** (bug 2), and every bot loses fish to things a player can't learn to avoid (bugs 4 and 5).
+**Against the plan's targets** (idle ≈ 2 min, typical ≈ 3 min, `?auto` ≈ 6 min): see the medians above, which split run 1 from retries. When these notes were written (before the 2026-12-02 merge), the medians were idle 2:41, steady 3:26, greedy 3:15 and auto 5:27, close to the plan. But idle's retries end with **0 cash-ins** (bug 2), and every bot loses fish to things a player can't learn to avoid (bugs 4 and 5).
 
 ### Bugs (precise; every one reproduces from the logs or the `node` one-liners below)
 

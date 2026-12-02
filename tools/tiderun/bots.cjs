@@ -9,8 +9,8 @@
 // The fake world (only in a temp copy of the build; the repo's game files are never touched):
 //   - A.hS(x,z,1) = ROAD.height(x,z) (W2's JS mirror of the GPU terrain, cached on a 0.5 m grid); A.hS(x,z,0) = the floor of the lowest open
 //     cave space in that column (caveD below), else the top.
-//   - Soft collision: the built sdf() is patched to call window.__SDF, a mirror of the renderer's sdG3: (y - h)·0.5 with its surface noise
-//     band, prims smin'd in (primDist), grotto tunnels (caveDist) and the road's cave systems (caveD, the exact port in verify/cave_env.mjs)
+//   - Soft collision: the built sdf() is patched to call window.__SDF, a mirror of the renderer's sdG3: (y - h)·0.5 with its surface noise (ETH 2.5)
+//     band, prims smin'd in (primDist), grotto tunnels (caveDist + the renderer's tunnel noise) and the road's cave systems (caveD, the exact port in verify/cave_env.mjs)
 //     carved out, bedrock at -63.5.
 //   - A.content / regen / perf as in smoke.cjs (no GPU, no draws).
 // Time is virtual: setTimeout/setInterval/performance.now/Date/Math.random are replaced (and audio switched off) before the game loads, and the driver advances a
@@ -97,9 +97,9 @@ function pageLib(cfg) {
     if (flC.size > 200000) flC.clear(); flC.set(k, v); return v; }
   const hS = (x, z, c) => { const t = col(x, z).h; return c ? t : floorAt(x, z, t); };
   window.__SDF = (x, y, z) => { H.stat.sdf++; const c = col(x, z), M = Mx(); let d = (y - c.h) * .5; const bn = 1.35 * c.crag;
-    if (Math.abs(d) < bn + 6) d += 1.2 * c.crag * CV.fbm(x * .08, y * .08, z * .08, 3) * sst(.75, .9, Math.max(c.cn, c.rd)) + .35 * c.crag * CV.fbm(x * .25, y * .25, z * .25, 2); else d -= Math.sign(d) * bn;
+    if (Math.abs(d) < bn + 2.5) d += 1.2 * c.crag * CV.fbm(x * .08, y * .08, z * .08, 3) * sst(.75, .9, Math.max(c.cn, c.rd)) + .35 * c.crag * CV.fbm(x * .25, y * .25, z * .25, 2); else d -= Math.sign(d) * bn;
     if (M) { for (const p of M.PRM) { if (p.k === 7 || Math.abs(p.x - x) > 80 || Math.abs(p.z - z) > 80) continue; const e = M.primDist(p, x, y, z); if (e < 40) d = smin(d, e, p.k === 3 ? .6 : 1); }
-      if (M.CAVES.length) { const e = M.caveDist(x, y, z); if (e < 40) d = Math.max(d, -e); }
+      if (M.CAVES.length) { let e = M.caveDist(x, y, z); if (e - 1.4 < -d) { e += 1.3 * CV.fbm(x * .13, y * .13, z * .13, 2) + .5 * CV.fbm(x * .5, y * .5, z * .5, 2); d = Math.max(d, -e); } }  // grotto tunnels with the renderer's wall noise (sdG3: tu += 1.3·fbm(p·.13) + .5·fbm(p·.5))
       if (M.CSYS.length) { const e = CV.caveD(M.CSYS, x, y, z, true); if (e < 1e2) d = Math.max(d, -e); } }
     return Math.min(d, y + 63.5); };
   const noop = () => ({});
@@ -125,7 +125,7 @@ function pageLib(cfg) {
       t(Math.hypot(Math.max(qa, 0), Math.max(qs, 0), Math.max(qy, 0)) + Math.min(Math.max(qa, qs, qy), 0), 'wreck ship'); }
     const hd = M.hardDist(x, y, z); if (hd < b.d - .3) b = { d: hd, c: 'other' }; return b; }
   function newRun() { if (H.R && !H.R.done) endRun('abandoned'); const R = H.R = { idx: H.runs.length + 1, bot: cfg.bot, light: [], nextL: 0, beats: [], zones: [], cash: [], cuts: [], bumps: [], hints: [], pops: 0, popsDropped: 0,
-      gifts: [], last: [], haz: {}, hzType: {}, dusk: [], caves: [], stuck: [], circle: [], inRock: [], jumps: [], max: { fish: 0, rings: 0, jel: 0, loose: 0, haz: 0 }, emptyRings: 0, err: [], arrow: { n: 0, back: 0, eps: [] }, fishChk: { strings: 0, fish: 0, bad: 0, by: {}, ex: [] },
+      gifts: [], last: [], haz: {}, hzType: {}, dusk: [], caves: [], stuck: [], circle: [], inRock: [], jumps: [], max: { fish: 0, rings: 0, jel: 0, loose: 0, haz: 0 }, emptyRings: 0, popT: [], err: [], arrow: { n: 0, back: 0, eps: [] }, fishChk: { strings: 0, fish: 0, bad: 0, by: {}, ex: [] },
       curBeat: null, curZone: 0, sMax: -1e9, prog: [], inCave: 0, prevLight: null, lastCashGain: 0, rockT: 0, done: 0, giftOpen: null };
     H.runs.push(R); H.dbgI = 0; const Hz = HZ(); if (Hz) Hz.dbg = [];
     Object.assign(B, { str: null, ring: null, ringT: 0, tgt: null, dec: 0, prevYaw: null, label: '' }); B.skip.clear(); B.hist.length = 0; }  // the bot's memory is per run (G.t restarts at 0)
@@ -137,7 +137,7 @@ function pageLib(cfg) {
     else if (k === 'gift') { const act = (HZ().L || []).filter(h => h.in || (h.d != null && h.d < 15)).map(h => h.t), dk = HZ().duskK ? HZ().duskK() : 0, recent = R.cuts.some(c => g.t - c.t < 3);
       R.gifts.push({ t: r1(g.t), beat: RUN().beat, zone: RUN().zone, haz: act, dusk: +dk.toFixed(2), recentCut: recent, cards: null, pick: null, pickT: null, vt: performance.now() / 1000, light: r1(RUN().light) }); R.giftOpen = R.gifts[R.gifts.length - 1]; } };
   window.__onHint = (t, d) => { const R = H.R; if (!R || !t || R.done) return; R.hints.push({ t: r1(G().t), st: G().st, text: String(t).slice(0, 160) }); };
-  window.__onPop = (t, q) => { const R = H.R; if (!R || R.done) return; R.pops++; if (!q) R.popsDropped++; };
+  window.__onPop = (t, q) => { const R = H.R; if (!R || R.done) return; R.pops++; if (!q) R.popsDropped++; if (G().st === 'play') R.popT.push(r1(G().t)); };
   window.__onCut = (k, why, hdi) => { const R = H.R, g = G(); if (!R || R.done) return; const M = Mx(), px = k ? M.TF[k * 3] : g.x, py = k ? M.TF[k * 3 + 1] : g.y, pz = k ? M.TF[k * 3 + 2] : g.z; let c = cause(px, py, pz);
     if (k >= 8 && c.d > .35 && Math.hypot(px - g.x, py - g.y, pz - g.z) < 1.2) c = { c: 'self (own tail)' };
     if (why) c.c = String(why); R.cuts.push({ t: r1(g.t), lost: g.n - k, n: g.n, cause: c.c, id: c.id != null ? c.id : null, head: k === 0, pos: [Math.round(g.x), Math.round(g.y), Math.round(g.z)], whale: c.wy != null ? { wy: c.wy, ringDy: c.ringDy, ringR: c.ringR } : undefined, cave: M.topY(g.x, g.z) > g.y + 3 ? 1 : 0 });
@@ -281,6 +281,12 @@ async function playBot(br, T, bot, cave) {
 // ------------------------------------------------------------------ analysis
 const med = a => { const s = a.filter(v => v != null && !isNaN(v)).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const f1 = v => v == null ? '–' : (Math.round(v * 10) / 10).toString(), mmss = s => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+// the longest stretch of play with nothing happening: no cash-in, hazard event (tell, encounter, contact, survived), banner (pop), gift or hint
+function gaps(r) { const T = [0, r.len]; for (const c of r.cash) T.push(c.t); for (const h of r.haz) T.push(h.tell, h.enc, h.ok, ...h.contacts); for (const g of r.gifts) T.push(g.t);
+  for (const h of r.hints) T.push(h.t); for (const t of r.popT || []) T.push(t); const S = T.filter(t => t != null && t >= 0 && t <= r.len).sort((a, b) => a - b);
+  const zAt = t => { let z = 1; for (const q of r.zones || []) if (q.t <= t) z = q.zone; return z; }; let best = { gap: 0 }; const z1 = [];
+  for (let k = 1; k < S.length; k++) { const g = S[k] - S[k - 1], o = { gap: Math.round(g * 10) / 10, t0: S[k - 1], t1: S[k], zone: zAt(S[k - 1]) }; if (g > best.gap) best = o; if (g > 25 && o.zone === 1) z1.push(o); }
+  return { best, z1 }; }
 function summarize(r) {
   const min = Math.max(r.len, 1) / 60, cuts = r.cuts.filter(c => !c.scatter), byT = {};
   for (const h of r.haz) { const o = byT[h.t] || (byT[h.t] = { seen: 0, enc: 0, ok: 0, hit: 0, leads: [] }); if (h.tell != null) o.seen++; if (h.enc != null) o.enc++; if (h.ok != null) o.ok++; if (h.contacts.length) { o.hit++; o.leads.push(h.tell != null ? Math.round((h.contacts[0] - h.tell) * 10) / 10 : null); } }
@@ -288,7 +294,7 @@ function summarize(r) {
   return { len: r.len, cause: r.cause, dist: r.dist, s: r.s, zone: r.zone, score: r.score, cash: r.cash.length, cashMin: r.cash.length / min, cuts: cuts.length, cutsMin: cuts.length / min, scatter: r.cuts.length - cuts.length, cutCauses: cc,
     gifts: r.gifts.filter(g => g.pick != null).length, offers: r.gifts.length, hints: r.hints.length, haz: byT, last: r.last.length, rescued: r.last.filter(l => l.rescued).length,
     dusk: { spawn: r.dusk.length, caught: r.dusk.filter(d => d.caught != null).length, escaped: r.dusk.filter(d => d.escaped).length }, caves: r.caves.filter(c => c.ev === 'enter').length,
-    first: r.cash.length ? r.cash[0].t : null, maxTail: r.biggest, max: r.max };
+    first: r.cash.length ? r.cash[0].t : null, maxTail: r.biggest, max: r.max, gap: gaps(r).best.gap };
 }
 function anomalies(bot, r, i) {
   const A = [], add = (k, msg, ev) => A.push({ bot, run: i + 1, k, msg, ev });
@@ -310,6 +316,7 @@ function anomalies(bot, r, i) {
   { const k = r.cash.findIndex(c => c.type === 'starter gold'); if (k > 0 && r.cash[0].type === 'white' && r.cash[0].t < r.cash[k].t) add('starter line through a road ring', `the first cash-in (t=${r.cash[0].t}, ${r.cash[0].n} fish) was a white ring on the starter line; the starter's gold ring at t=${r.cash[k].t} got ${r.cash[k].n} fish`, [r.cash[0], r.cash[k]]); }
   { const W = r.cuts.filter(c => c.cause === 'whale body'); if (W.length) add('whale body cut', `${W.length} cut(s) by the whale's hard body: ${W.map(c => `t=${c.t} −${c.lost}${c.whale && c.whale.ringDy != null ? ` (its gold ring ${c.whale.ringDy} m above the body centre, ring radius ${c.whale.ringR})` : ''}`).join(', ')}`, W); }
   const C = r.cuts; for (let a = 0; a < C.length; a++) { let b = a; while (b + 1 < C.length && C[b + 1].t - C[a].t <= 5) b++; if (b - a + 1 > 2) { add('cut cluster', `${b - a + 1} cuts within 5 s from t=${C[a].t}: ${C.slice(a, b + 1).map(c => c.cause + (c.lost != null ? ' −' + c.lost : '')).join(', ')}`, C.slice(a, b + 1)); a = b; } }
+  for (const g of gaps(r).z1) add('boring gap', `zone 1: nothing happened for ${f1(g.gap)} s (t=${f1(g.t0)}..${f1(g.t1)}; no cash-in, hazard event, banner, gift or hint)`, g);
   for (const e of r.err) add('page error', e.split('\n')[0], null);
   return A;
 }
@@ -318,8 +325,10 @@ function report(res) {
   const L = [], now = new Date().toISOString().slice(0, 16).replace('T', ' ');
   L.push('# Tide Run bot playtests', '', `Generated by \`node tools/tiderun/bots.cjs\` (${now} UTC, game date ${DATE}, ${NRUN} runs per bot, virtual clock${SPEED !== 1 ? ', ?speed=' + SPEED : ''}, run cap ${MAXRUN} s).`,
     'Real `game/ls.js`, `road.js`, `hazards.js`, `runmeta.js` (`--dev` build), fake renderer with `ROAD.height` terrain, soft-terrain + cave SDF collision, no GPU. Timelines: `tools/tiderun/bot_out/<bot>-<run>.json`.', '');
-  L.push('## Per-bot medians', '', '| bot | run length | zones | distance | cash-ins/min | cuts/min | gifts picked | hints | first cash-in | wall time |', '|---|---|---|---|---|---|---|---|---|---|');
-  for (const [bot, o] of Object.entries(res)) { const S = o.runs.map(summarize); L.push(`| ${bot} | ${mmss(med(S.map(s => s.len)))} | ${f1(med(S.map(s => s.zone)))} | ${f1(med(S.map(s => s.dist)))} m | ${f1(med(S.map(s => s.cashMin)))} | ${f1(med(S.map(s => s.cutsMin)))} | ${f1(med(S.map(s => s.gifts)))} | ${f1(med(S.map(s => s.hints)))} | ${f1(med(S.map(s => s.first)))} s | ${Math.round(o.wall)} s |`); }
+  L.push('## Per-bot medians', '', 'Run 1 is the first run ever (starter line, 15 s light hold, ×0.8 drain); runs 2+ are retries. They differ a lot, so each is reported on its own.', '',
+    '| bot | runs | run length | zones | distance | cash-ins/min | cuts/min | gifts picked | hints | first cash-in | longest quiet gap | wall time |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const [bot, o] of Object.entries(res)) for (const [lab, rs] of [['run 1', o.runs.slice(0, 1)], ['runs 2+', o.runs.slice(1)]]) { if (!rs.length) continue; const S = rs.map(summarize);
+    L.push(`| ${bot} | ${lab} (${rs.length}) | ${mmss(med(S.map(s => s.len)))} | ${f1(med(S.map(s => s.zone)))} | ${f1(med(S.map(s => s.dist)))} m | ${f1(med(S.map(s => s.cashMin)))} | ${f1(med(S.map(s => s.cutsMin)))} | ${f1(med(S.map(s => s.gifts)))} | ${f1(med(S.map(s => s.hints)))} | ${f1(med(S.map(s => s.first)))} s | ${f1(med(S.map(s => s.gap)))} s | ${lab === 'run 1' ? Math.round(o.wall) + ' s' : ''} |`); }
   L.push('', '`deep` and `reverse` are coverage checks, not player models (see the header of `bots.cjs`).', '');
   const NOTES = path.join(__dirname, 'bot_notes.md'); if (fs.existsSync(NOTES)) L.push('## Findings (hand-written, from the logs below; `tools/tiderun/bot_notes.md`)', '', fs.readFileSync(NOTES, 'utf8').trim(), '');
   const AN = []; for (const [bot, o] of Object.entries(res)) o.runs.forEach((r, i) => AN.push(...anomalies(bot, r, i)));
@@ -331,9 +340,9 @@ function report(res) {
   if (!AN.length) L.push('None.'); else { const byK = {}; for (const a of AN) (byK[a.k] = byK[a.k] || []).push(a);
     for (const [k, list] of Object.entries(byK)) { L.push(`### ${k} (${list.length})`, ''); for (const a of list.slice(0, 25)) L.push(`- **${a.bot} run ${a.run}**: ${a.msg}`); if (list.length > 25) L.push(`- … ${list.length - 25} more in the timelines`); L.push(''); } }
   for (const [bot, o] of Object.entries(res)) {
-    L.push(`## ${bot}`, '', '| run | length | end | zone | road m | score | cash-ins (white/gold/other) | cuts (+scatter) | max tail | gifts | hints | last light (rescued) | dusk spawn/caught/escaped | caves | stuck/circling | max fish/rings/jellies |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+    L.push(`## ${bot}`, '', '| run | length | quiet gap | end | zone | road m | score | cash-ins (white/gold/other) | cuts (+scatter) | max tail | gifts | hints | last light (rescued) | dusk spawn/caught/escaped | caves | stuck/circling | max fish/rings/jellies |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
     o.runs.forEach((r, i) => { const s = summarize(r), w = r.cash.filter(c => c.type === 'white').length, gd = r.cash.filter(c => /gold/.test(c.type)).length;
-      L.push(`| ${i + 1} | ${mmss(s.len)} | ${s.cause} | ${s.zone} | ${s.s} | ${s.score} | ${s.cash} (${w}/${gd}/${s.cash - w - gd}) | ${s.cuts} (+${s.scatter}) | ${s.maxTail} | ${s.gifts}/${s.offers} | ${s.hints} | ${s.last} (${s.rescued}) | ${s.dusk.spawn}/${s.dusk.caught}/${s.dusk.escaped} | ${s.caves} | ${r.stuck.length}/${r.circle.length} | ${r.max.fish}/${r.max.rings}/${r.max.jel} |`); });
+      L.push(`| ${i + 1} | ${mmss(s.len)} | ${f1(s.gap)} s | ${s.cause} | ${s.zone} | ${s.s} | ${s.score} | ${s.cash} (${w}/${gd}/${s.cash - w - gd}) | ${s.cuts} (+${s.scatter}) | ${s.maxTail} | ${s.gifts}/${s.offers} | ${s.hints} | ${s.last} (${s.rescued}) | ${s.dusk.spawn}/${s.dusk.caught}/${s.dusk.escaped} | ${s.caves} | ${r.stuck.length}/${r.circle.length} | ${r.max.fish}/${r.max.rings}/${r.max.jel} |`); });
     L.push('');
     o.runs.forEach((r, i) => { const s = summarize(r);
       L.push(`<details><summary>${bot} run ${i + 1}: ${mmss(s.len)}, ${s.cause}, zone ${s.zone}</summary>`, '');
