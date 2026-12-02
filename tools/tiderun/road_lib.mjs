@@ -19,13 +19,13 @@ function n3(x, y, z) { const ix = Math.floor(x), iy = Math.floor(y), iz = Math.f
 export function fbm(x, y, z, o) { let a = .5, s = 0; for (let i = 0; i < o; i++) { s += a * n3(x, y, z); const X = (-.8 * y - .6 * z) * 2.03 + 1.3, Y = (.8 * x + .36 * y - .48 * z) * 2.03 + 7.1, Z = (.6 * x - .48 * y + .64 * z) * 2.03 + 4.7; x = X; y = Y; z = Z; a *= .5; } return s; }
 export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 // returns [distance (negative inside), nearest axis point y, its radius (vertical for chambers)] without the wall noise
-export function capD(segs, x, y, z) { let dc = 1e3, by = 0, br = 1;
+export function capD(segs, x, y, z) { let dc = 1e3, by = 0, br = 1, nq = null;
   for (const q of segs) { const ax = q[0], ay = q[1], az = q[2], ex = q[4] - ax, ey = q[5] - ay, ez = q[6] - az, t = clamp(((x - ax) * ex + (y - ay) * ey + (z - az) * ez) / Math.max(ex * ex + ey * ey + ez * ez, 1e-4), 0, 1), cx = ax + ex * t, cy = ay + ey * t, cz = az + ez * t;
     let e, r; if (q[3] < 0) { const R = -q[3]; r = -q[7]; e = (Math.hypot(x - cx, (y - cy) * R / r, z - cz) - R) * (r / R); } else { r = q[3] + (q[7] - q[3]) * t; e = Math.hypot(x - cx, y - cy, z - cz) - r; }
-    if (e < dc) { dc = e; by = cy; br = r; } } return [dc, by, br]; }
+    if (e < dc) { dc = e; by = cy; br = r; nq = q; } } return [dc, by, br, nq]; }
 export const wallNoise = (x, y, z) => 1.3 * fbm(x * .13, y * .13, z * .13, 2) + .45 * fbm(x * .45, y * .45, z * .45, 2);
 // stalactites / stalagmites (renderer caveD + ls.js spikeDist), with the road's length cap L <= spk·radius; positive = clear of spikes
-export function spikeD(segs, x, y, z, spk) { const [dc, by, br] = capD(segs, x, y, z), av = 1.7 * br - 9; if (dc > 3.5 || av < 3) return 99;
+export function spikeD(segs, x, y, z, spk) { const [dc, by, br, nq] = capD(segs, x, y, z), av = 1.7 * br - 9; if (typeof spk === "function") spk = spk(nq); if (dc > 3.5 || av < 3 || spk === 0) return 99;  // spk: a cap (× radius) or a function of the nearest segment (ROAD.spikeCap)
   const ix = Math.floor(x / 2.6), iz = Math.floor(z / 2.6), hs = h3(ix, iz, 77), ccx = (ix + .5 + (h3(ix, iz, 5) - .5) * 1.1) * 2.6, ccz = (iz + .5 + (h3(ix, iz, 9) - .5) * 1.1) * 2.6;
   const rad = (.35 + .6 * h3(ix, iz, 13)) * Math.max(1, br / 6); let Ls = Math.min(br * (.3 + .55 * hs), av * .62); if (spk > 0) Ls = Math.min(Ls, spk * br); const top = by + br * .85, bot = by - br * .85, q = Math.hypot(x - ccx, z - ccz); let d = 99;
   if (hs > .4) { const tt = clamp((top - y) / Ls, 0, 1); d = Math.min(d, Math.max(q - rad * (1 - tt) - .05, y - top - 1.5, top - Ls - y) * .6); }
