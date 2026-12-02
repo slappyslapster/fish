@@ -92,7 +92,7 @@ var ROAD = (() => {
   function caveLay(S) { const rt = S.Rt, z1 = S.zone === 1 || !!S.rush, ta = S.rush ? 19.5 * Math.PI / 180 : TA, rT = tunR(rt) + 1, Rf = Math.max(16, rT + 3), rtc = Math.max(rt, 24), rho = rtc + 10, dv = RV * (1 - Math.cos(ta));
     // chambers: the renderer's ellipsoid distance is (|q.xz, q.y·R/V| − R)·V/R, so sideways clearance shrinks by V/R; all chambers take a full-lock turn at Rt 24
     const yc = Math.min(ROOF - 19, ROOF - rT - dv), V = Math.min(19, yc + 57.7), Rc = rtc + 12;  // every chamber, zone 1's too, takes a full-lock turn at Rt 24 (a long tail or a Dash)
-    const lay = flip => { const R = rng(5, S.i), caps = [], main = [], loop = [], cham = []; let P = [0, 0, -12.5], ph = 0, pt = -ta, rc = Rf, out = main, sl = 0, ls = [0, 0]; main.push(P.slice());
+    const lay = flip => { const R = rng(5, S.i), caps = [], main = [], loop = [], cham = [], gal = []; let P = [0, 0, -12.5], ph = 0, pt = -ta, rc = Rf, out = main, sl = 0, ls = [0, 0]; main.push(P.slice());
     const mv = (L, r1, k) => { if (k === 't' && L > 25) { const n = Math.ceil(L / 25), r0 = rc; for (let j = 1; j <= n; j++) mv(L / n, r0 + (r1 - r0) * j / n, 'T'); for (let j = 1; j <= n; j++) caps[caps.length - j].k = 't'; return; }  // long tunnels in <= 25 m pieces, so they bend with the road
       const Q = [P[0] + Math.cos(pt) * Math.cos(ph) * L, P[1] + Math.cos(pt) * Math.sin(ph) * L, P[2] + Math.sin(pt) * L]; caps.push({ a: [...P, rc], b: [...Q, r1], k }); P = Q; rc = r1; out.push(P.slice()); };
     const harc = (ang, rr = rho) => { const n = Math.max(1, Math.ceil(Math.abs(ang) / .42)), da = ang / n, L = 2 * rr * Math.sin(Math.abs(da) / 2); for (let k = 0; k < n; k++) { ph += da / 2; mv(L, rT, 't'); ph += da / 2; } };
@@ -100,7 +100,8 @@ var ROAD = (() => {
     const chamber = (Rr, Vv, hl, lst, m) => { const cs = P[0] + hl + Rr - 4; caps.push({ a: [cs - hl, P[1], P[2], -Rr], b: [cs + hl, P[1], P[2], -Vv], k: 'c' }); lst.push({ s: cs, u: P[1], y: P[2], R: Rr, V: Vv, hl, m }); mv(2 * (hl + Rr - 4), rT, 't'); };
     // the way in: one straight 'm' (mouth) capsule from the notch down to where a tunnel's roof clears the plateau by 4 m, more ramp, then level out
     mv((-12.5 - (ROOF - rT)) / Math.sin(ta), rT, 'm'); const rest = (P[2] - (yc + dv)) / Math.sin(ta); if (rest > (S.rush ? 4 : .5)) mv(rest, rT, "t"); varc(ta);
-    if (z1) { mv(6, rT, 't'); chamber(Rc, V, 2, cham, 2); mv(6, rT, 't'); }
+    if (z1 && S.rush) { gal.push([P[0], 0, P[2]]); mv(S.lg, rT, 't'); gal[0][1] = P[0]; chamber(Rc, V, 2, cham, 2); gal.push([P[0], 0, P[2]]); mv(S.lg, rT, 't'); gal[1][1] = P[0]; }  // Riptide: a level gallery either side of the hall, for the cave's own sets
+    else if (z1) { mv(6, rT, 't'); chamber(Rc, V, 2, cham, 2); mv(6, rT, 't'); }
     else { mv(10, rT, 't'); const sg = (R() < .5 ? 1 : -1) * flip, th = .45 + R() * .2; if (S.zone > 2) { harc(sg * th); harc(-2 * sg * th); harc(sg * th); mv(8, rT, 't'); } chamber(Rc, V, 8, cham, 2); mv(10, rT, 't');
       // side loop: leaves 3 m into the next straight (inside it, so it's a branch and not a kink), swings 2*rho out through a second chamber, and rejoins 3 m before its end
       const Rs = Rc, Ls = 2 * (8 + Rs - 4), Lm = 4 * (rho + 4) + Ls + 6, P0 = P.slice(); sl = -sg; ls = [P0[0], P0[0] + Lm]; mv(Lm, rT, 't'); const Pend = P.slice();
@@ -108,11 +109,11 @@ var ROAD = (() => {
       out = main; P = Pend; ph = 0; pt = 0; rc = rT; mv(10, rT, 't'); }
     // the way out: level -> ramp up -> 'm' capsule up to the far notch
     varc(ta); const up = ((ROOF - rT) - P[2]) / Math.sin(ta); if (up > (S.rush ? 4 : .5)) mv(up, rT, "t"); mv((-12.5 - P[2]) / Math.sin(ta), Rf, 'm');
-    return { caps, main, loop, cham, sl, ls, Lc: P[0] }; };
+    return { caps, main, loop, cham, gal, sl, ls, Lc: P[0] }; };
     // the side loop goes to the outside of the road's bend there (on the inside the road frame squeezes its arcs)
     let Ly = lay(1); const Lc = Ly.Lc, so = S.s0 + Math.max(45, (S.L - Lc) / 2); if (so + Lc + 45 > S.s1) { S.s1 = so + Lc + 45; S.L = S.s1 - S.s0; }
     if (Ly.sl) { const t1 = fr(so + Ly.ls[0]), t2 = fr(so + Ly.ls[1]), want = t1.tx * t2.tz - t1.tz * t2.tx < 0 ? -1 : 1; if (want !== Ly.sl) Ly = lay(-1); }
-    const { caps, main, loop, cham } = Ly;
+    const { caps, main, loop, cham, gal } = Ly;
     let um = 0; for (const c of caps) for (const e of [c.a, c.b]) um = Math.max(um, Math.abs(e[1]) + Math.abs(e[3]));
     const sky = z1 ? so + cham[0].s : 0; S.PT = PT; S.S3 = [sky, so + (S.rush ? 12 : 6), so + Lc - (S.rush ? 12 : 6), um + 33];
     // to the world
@@ -123,7 +124,7 @@ var ROAD = (() => {
     const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]; for (const q of segs) for (const o of [0, 4]) { const rh = q[3] < 0 ? -q[3] : q[o + 3], rv = q[3] < 0 ? -q[7] : q[o + 3]; ylo = Math.min(ylo, q[o + 1] - rv); yhi = Math.max(yhi, q[o + 1] + rv); b[0] = Math.min(b[0], q[o] - rh); b[1] = Math.min(b[1], q[o + 1] - rv); b[2] = Math.min(b[2], q[o + 2] - rh); b[3] = Math.max(b[3], q[o] + rh); b[4] = Math.max(b[4], Math.min(-6, q[o + 1] + rv)); b[5] = Math.max(b[5], q[o + 2] + rh); }
     const cy = (ylo + Math.min(yhi, -8)) / 2; let Rb = 0; for (const q of segs) for (const o of [0, 4]) Rb = Math.max(Rb, Math.hypot(q[o] - cx, q[o + 1] - cy, q[o + 2] - cz) + Math.max(Math.abs(q[3]), Math.abs(q[7])));
     const m0 = mainW[0], m1 = mainW[mainW.length - 1];
-    S.cave = { x: cx, y: cy, z: cz, R: Rb + 6, segs, b, ents: [[m0[0], m0[2]], [m1[0], m1[2]]], n: CNAME[(S.i / 5 | 0) % CNAME.length], told: 0, ex: m0[0], ez: m0[2], top: PMIN, road: 1, rush: S.rush ? 1 : 0, zone: S.zone, Rt: rt, rT, Rf,
+    S.cave = { si: S.i, gal: gal.map(g => [so + g[0], so + g[1], g[2]]), x: cx, y: cy, z: cz, R: Rb + 6, segs, b, ents: [[m0[0], m0[2]], [m1[0], m1[2]]], n: CNAME[(S.i / 5 | 0) % CNAME.length], told: 0, ex: m0[0], ez: m0[2], top: PMIN, road: 1, rush: S.rush ? 1 : 0, zone: S.zone, Rt: rt, rT, Rf,
       cham: chW.filter(c => c.m === 2).map(c => ({ x: c.x, y: c.y, z: c.z, nx: c.nx, nz: c.nz, R: c.R })), uturn: chW, fishS: [], route: mainW, loop: loopW, kinds: caps.map(c => c.k), sIn: so, sOut: so + Lc, sky: sky ? toW([cham[0].s, cham[0].u, -13]) : null }; }
 
   // ---------------------------------------------------------------- set pieces per beat (deterministic per segment; anchored to the cell they stand in)
@@ -208,12 +209,13 @@ var ROAD = (() => {
   // 25 m/s), k = RUSH.k (0.004). Tier = floor(s / 600): the floor narrows from 60 m to 2·Rt(v) + 10, the meander tightens, the sets come faster (≥ 1.2 s apart).
   const vEnv = s => Math.min(29, 17 + ((typeof RUSH !== 'undefined' && RUSH && RUSH.k) || .004) * Math.max(0, s)), rtV = v => (6 + 14 * clp((v - 13) / 14, 0, 1)) * (v > 25 ? 1.2 : 1), tierOf = s => Math.max(0, Math.floor(s / 600));
   function mkRush(i) { needS((i ? SG[i - 1].s1 : 0) + 1500); const P = i ? SG[i - 1] : null, R = rng(2, i), s0 = P ? P.s1 : 0;
-    let beat = 'run', cyc = 0; if (P) { cyc = P.cyc; if (P.beat === 'run') beat = 'squeeze'; else if (P.beat === 'squeeze') beat = 'opening'; else if (P.beat === 'opening' && P.cyc % 3 === 2) beat = 'cave'; else cyc++; }
-    const v0 = vEnv(s0), short = cyc % 3 === 0 && cyc > 0, cave = beat === 'cave', gear = cyc + (beat === 'opening' || cave ? 1 : 0), vs = Math.min(13 + gear, 13 + ((typeof RUSH !== 'undefined' && RUSH && RUSH.k) || .004) * s0, 25);  // beats last T seconds for the slowest swimmer (Shellback, base 13, +1 m/s gear per Opening)  // after a cave beat, Run + Squeeze stay short (≤ 40 s between Openings)
+    let beat = 'run', cyc = 0, post = 0; if (P) { cyc = P.cyc; if (P.beat === 'run') beat = 'squeeze'; else if (P.beat === 'squeeze') beat = 'opening'; else if (P.beat === 'opening' && P.cyc % 3 === 2 && !P.post) beat = 'cave'; else if (P.beat === 'cave') { beat = 'opening'; post = 1; } else cyc++; }  // every cave is followed by its own Opening
+    const v0 = vEnv(s0), short = cyc % 3 === 0 && cyc > 0, cave = beat === 'cave', gear = cyc + (beat === 'opening' || cave ? 1 : 0) + post, vs = Math.min(13 + gear, 13 + ((typeof RUSH !== 'undefined' && RUSH && RUSH.k) || .004) * s0, 25);  // beats last T seconds for the slowest swimmer (Shellback, base 13, +1 m/s gear per Opening)  // after a cave beat, Run + Squeeze stay short (≤ 40 s between Openings)
     const T = beat === 'run' ? (short ? 6 + R() : 12 + R() * 6) : beat === 'squeeze' ? (short ? 5 : 6 + R() * 4) : 8 + R() * 2, L = cave ? 100 : T * vs, tier = tierOf(s0), rt = rtV(vEnv(s0 + L));
     const Wf0 = Math.max(2 * rt + 12, 60 - 5 * tier), Wf = beat === "squeeze" ? Math.max(2 * rt + 12, Wf0 * .7) : beat === 'opening' ? 90 : Wf0, bio = cave ? 'cave' : 'canyon';
-    const S = { i, s0, s1: s0 + L, t0: i ? s0 : -2000, L, pace: v0, beat, cyc, biome: bio, zone: tier + 1, tier, nExp: 0, Rt: rt, kind: cave ? 2 : 1, rush: 1, P2: BIO[bio][0], P3: BIO[bio][1], S3: [0, 0, 0, 0], PT: 0, pc: null, sp: null, W: Wf / 2, A: cave ? 0 : Math.min(.9, .3 + .06 * tier) };
+    const S = { i, s0, s1: s0 + L, t0: i ? s0 : -2000, L, pace: v0, beat, cyc, post, biome: bio, zone: tier + 1, tier, nExp: 0, Rt: rt, kind: cave ? 2 : 1, rush: 1, P2: BIO[bio][0], P3: BIO[bio][1], S3: [0, 0, 0, 0], PT: 0, pc: null, sp: null, W: Wf / 2, A: cave ? 0 : Math.min(.9, .3 + .06 * tier) };
     if (!cave) S.S3 = [0, S.W, S.A, beat === 'opening' ? 6 : 22];
+    if (cave) { const v = vEnv(s0); S.dtc = Math.min(3.6, 1.6 * Math.max(1.2, 3 - .18 * tier)); S.lg = Math.max(30, 1.2 * v) + S.dtc * v + 15; }  // cave sets: about half the canyon's density
     SG.push(S); if (cave) caveLay(S); return S; }
   // the canyon as the renderer blends it (half width W, meander A over 60 m at beat ends), and a frame along its centre
   function cParam(s) { const S0 = segS(s); let cw = 0, W = 0, A = 0; for (let i = Math.max(0, S0.i - 1); i <= S0.i + 1; i++) { const S = segI(i); if (S.kind !== 1) continue; const w = sst(S.t0 - 30, S.t0 + 30, s) * (1 - sst(S.s1 - 30, S.s1 + 30, s)); if (w <= 0) continue; cw += w; W += w * S.S3[1]; A += w * S.S3[2]; } return cw > 0 ? { W: W / cw, A: A / cw, cw } : { W: 30, A: 0, cw: 0 }; }
@@ -223,10 +225,26 @@ var ROAD = (() => {
   // a set is placed only where it is seen ≥ 2.5 s ahead (line of sight down the canyon over the terrain) and not within 1.5 s after a bend (≤ 18° of heading change)
   function losOK(sa, sb) { const A = cpt(sa, 0), B = cpt(sb, 0), y = Y0() + 2; for (let k = 1; k < 12; k++) { const t = k / 12, x = A[0] + (B[0] - A[0]) * t, z = A[1] + (B[1] - A[1]) * t; if (colR(x, z).h > y - 2) return false; } return true; }
   const hdg = s => { const f = cfr(s); return Math.atan2(f.tx, f.tz); }, bendOK = (s, v) => { const h0 = hdg(s); for (const k of [.5, 1, 1.5]) { let d = hdg(s - k * v) - h0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > .314) return false; } return true; };
-  function lastWP() { return RS.length ? RS[RS.length - 1] : { s: -1e9, u: 0, y: Y0(), type: 'start' }; }
+  // cave sets, in the two level galleries either side of the hall (the hall itself, under its skylight, is the breather): rock columns to weave between
+  // ('cpillar', left/right) and tooth gates ('teeth', a slot between hanging and rising teeth, up/down). Static prims, so collisions are exact.
+  // Offsets are from the gallery axis: u to its side, dy up; one axis per set, a tooth gate is never followed by another and leaves 3.5 s of open gallery.
+  function mkCaveSets(S) { const out = S.sets = [], C = S.cave, r = rng(9, S.i); if (!C || !C.gal) return out;
+    for (const g of C.gal) { let s = g[0] + Math.max(30, 1.2 * vEnv(g[0])), pv = null;
+      while (s < g[1] - 12) { const v = vEnv(s), rt = rtV(v), tier = tierOf(s), gw = Math.max(9, 18 - tier), gh = Math.max(10, 16 - tier), um = Math.max(0, C.rT - gw / 2 - 3.5), ym = Math.max(0, C.rT - gh / 2 - 3);
+        const pa = RS[RS.length - 1], p = pv || { s: g[0], u: 0, dy: 0, type: pa && (pa.type === 'lowbar' || pa.type === 'highbar' || pa.type === 'teeth') ? 'teeth' : null }, D = s - p.s, dU = Math.min(D * D / (12 * rt), 2 * um), dY = D / 4, type = p.type === 'teeth' || r() < .5 ? 'cpillar' : 'teeth', axis = type === 'teeth' ? 'v' : 'h';
+        const u = axis === 'h' ? clp(p.u + (2 * r() - 1) * dU, -um, um) : p.u, dy = axis === 'v' ? clp(p.dy + (2 * r() - 1) * dY, -ym, ym) : p.dy;
+        const set = { s, type, u, dy, y: g[2] + dy, gw, gh, axis, cave: 1, gal: g, seg: S.i, i: RS.length, tier, v, ring: null, ringT: 0, Ra: 0, sd: 1 }; RS.push(set); out.push(set); pv = set;
+        s += Math.max(S.dtc, type === 'teeth' ? 3.55 : 0) * v; } }
+    return out; }
+  // the gallery frame at s: the route point and its horizontal normal, and the line's offset there (smoothstep between the cave's sets, zero at gallery ends)
+  function caveBase(C, s) { const R = C.route; let i = 0; while (i < R.length - 2 && R[i + 1][3] < s) i++; const t = clp((s - R[i][3]) / Math.max(R[i + 1][3] - R[i][3], 1e-6), 0, 1), dx = R[i + 1][0] - R[i][0], dz = R[i + 1][2] - R[i][2], l = Math.hypot(dx, dz) || 1;
+    return { x: R[i][0] + dx * t, y: R[i][1] + (R[i + 1][1] - R[i][1]) * t, z: R[i][2] + dz * t, tx: dx / l, tz: dz / l, nx: dz / l, nz: -dx / l }; }
+  function caveOff(C, s) { const g = C.gal && C.gal.find(q => s >= q[0] && s <= q[1]); if (!g) return { u: 0, dy: 0 }; const W = [{ s: g[0], u: 0, dy: 0 }, ...setsOf(segI(C.si)).filter(q => q.gal === g), { s: g[1], u: 0, dy: 0 }];
+    let k = 0; while (k < W.length - 2 && W[k + 1].s <= s) k++; const a = W[k], b = W[k + 1], t = sst(a.s, b.s, s); return { u: a.u + (b.u - a.u) * t, dy: a.dy + (b.dy - a.dy) * t }; }
+  function lastWP() { for (let k = RS.length - 1; k >= 0; k--) if (!RS[k].cave) return RS[k]; return { s: -1e9, u: 0, y: Y0(), type: 'start' }; }  // the canyon line (cave sets live in the gallery frame)
   function ensureSets(j) { for (; SETN <= j; SETN++) mkSets(segI(SETN)); }
-  function mkSets(S) { const out = S.sets = []; if (S.beat !== 'run' && S.beat !== 'squeeze') return out; const r = rng(8, S.i), sq = S.beat === "squeeze", pS = S.i ? segI(S.i - 1) : null, sMin = Math.max(6 * vEnv(0), pS && pS.cave ? pS.cave.sOut + 160 : 0);  // none in the first 6 s, nor before the line has settled after a cave
-    let force = 0; for (let guard = 0; guard < 200; guard++) { const pv = lastWP(); const bar = pv.type === 'lowbar' || pv.type === 'highbar'; let s = Math.max(S.s0 + 15, sMin, force, pv.s + Math.max(bar ? 3.55 : 0, sq ? Math.max(1.2, 2.2 - .12 * tierOf(pv.s)) : Math.max(1.2, 3 - .18 * tierOf(pv.s))) * vEnv(pv.s));  // 3.5 s of open water after a bar
+  function mkSets(S) { if (S.beat === 'cave') return mkCaveSets(S); const out = S.sets = []; if (S.beat !== 'run' && S.beat !== 'squeeze') return out; const r = rng(8, S.i), sq = S.beat === "squeeze", pS = [S.i > 0 ? segI(S.i - 1) : null, S.i > 1 ? segI(S.i - 2) : null].find(x => x && x.cave) || null, sMin = Math.max(6 * vEnv(0), pS && pS.cave ? pS.cave.sOut + 160 : 0);  // none in the first 6 s, nor before the line has settled after a cave
+    let force = 0; for (let guard = 0; guard < 200; guard++) { const pv = lastWP(); const pa = RS[RS.length - 1] || pv, isB = q => q.type === 'lowbar' || q.type === 'highbar' || q.type === 'teeth', bar = isB(pv) || isB(pa); let s = Math.max(S.s0 + 15, sMin, force, isB(pa) ? pa.s + 3.55 * vEnv(pa.s) : 0, pv.s + Math.max(isB(pv) ? 3.55 : 0, sq ? Math.max(1.2, 2.2 - .12 * tierOf(pv.s)) : Math.max(1.2, 3 - .18 * tierOf(pv.s))) * vEnv(pv.s));  // 3.5 s of open water after a bar
       let ok = false; for (let k = 0; k < 10 && s < S.s1 - 15; k++, s += 8) { const v = vEnv(s); if (losOK(s - 2.5 * v, s) && bendOK(s, v)) { ok = true; break; } } if (!ok || s >= S.s1 - 15) break;
       const v = vEnv(s), rt = rtV(v), tier = tierOf(s), cp = cParam(s), Wl = cp.W * .85, D = s - Math.max(pv.s, s - 60), dU = Math.min(D * D / (12 * rt), Wl), dY = D / 4, first = !RS.length, gw = first ? 20 : tier === 0 ? 18 : Math.max(9, 18 - tier), um = Math.max(0, Wl - gw / 2 - 3);
       const lat = () => clp(pv.u + (2 * r() - 1) * dU, -um, um), yv = y => clp(y, pv.y - dY, pv.y + dY);
@@ -250,19 +268,23 @@ var ROAD = (() => {
     return out; }
   const setsOf = S => { ensureSets(S.i); return S.sets; };
   // the racing line: through every set's gap, smoothstep in between (one axis per set), down the cave galleries
-  function lineAt(s) { const S0 = segS(s); ensureSets(S0.i + 3); let a = null, b = null; for (const st of RS) { if (st.s <= s) a = st; else { b = st; break; } } a = a || { s: -1e9, u: 0, y: Y0() }; if (!b) return { u: a.u, y: a.y };
+  function lineAt(s) { const S0 = segS(s); ensureSets(S0.i + 3); let a = null, b = null; for (const st of RS) { if (st.cave) continue; if (st.s <= s) a = st; else { b = st; break; } } a = a || { s: -1e9, u: 0, y: Y0() }; if (!b) return { u: a.u, y: a.y };
     const t = a.s < -1e8 ? 1 : sst(a.s, b.s, s); return { u: a.u + (b.u - a.u) * t, y: a.y + (b.y - a.y) * t }; }
   // a cave whose approach or exit (150 m either side) covers s
   function caveNear(s) { const S0 = segS(s); for (let i = Math.max(0, S0.i - 1); i <= S0.i + 1; i++) { const S = segI(i); if (S.cave && s > S.cave.sIn - 150 && s < S.cave.sOut + 150) return S.cave; } return null; }
   // into a cave: centre the line and settle at -16 m over 100 m, run straight for the last 50 m, then meet the mouth node (-12.5) with no step; the exit mirrors it
   function rushCen(s) { const C = caveNear(s); if (C) { const R = C.route;
-      if (s >= R[0][3] && s <= R[R.length - 1][3]) { let i = 0; while (i < R.length - 2 && R[i + 1][3] < s) i++; const t = clp((s - R[i][3]) / Math.max(R[i + 1][3] - R[i][3], 1e-6), 0, 1); return { x: R[i][0] + (R[i + 1][0] - R[i][0]) * t, y: R[i][1] + (R[i + 1][1] - R[i][1]) * t, z: R[i][2] + (R[i + 1][2] - R[i][2]) * t }; }
+      if (s >= R[0][3] && s <= R[R.length - 1][3]) { const b = caveBase(C, s), o = caveOff(C, s); return { x: b.x + o.u * b.nx, y: b.y + o.dy, z: b.z + o.u * b.nz }; }  // the gallery axis, offset through the cave sets' gaps
       if (s < C.sIn) { const L = lineAt(s), t = sst(C.sIn - 150, C.sIn - 50, s), w = cpt(s, L.u * (1 - t)); return { x: w[0], y: L.y + (-16 - L.y) * t + 3.5 * clp((s - C.sIn + 50) / 50, 0, 1), z: w[1] }; }
       const L = lineAt(s), t = sst(C.sOut + 50, C.sOut + 150, s), w = cpt(s, L.u * t); return { x: w[0], y: -16 + (L.y + 16) * t + 3.5 * clp(1 - (s - C.sOut) / 50, 0, 1), z: w[1] }; }
     const L = lineAt(s), w = cpt(s, L.u); return { x: w[0], y: L.y, z: w[1] }; }
   // static obstacle prims of a beat's sets (gate panels and bars are boxes across the canyon, pillars are spires, arches stand to one side)
+  // a cave set's prims: two rock columns either side of the gap (floor to roof), or a tooth gate (a slab hanging from the roof and one rising from the floor)
+  function cavePieces(C, st, out) { const b = caveBase(C, st.s), yaw = Math.atan2(b.tx, b.tz), top = st.gal[2] + C.rT + 4, bot = st.gal[2] - C.rT - 4;
+    if (st.type === 'cpillar') { for (const sg of [-1, 1]) { const up = st.u + sg * (st.gw / 2 + 2.2); if (Math.abs(up) > C.rT - 1) continue; out.push({ k: 5, x: b.x + up * b.nx, y: 0, z: b.z + up * b.nz, b0: top, b1: 2.2, b2: 0, yaw: 0, s: st.s, u: up, rad: 2.2, set: st.i }); } return; }
+    const bx = (ya, yb) => out.push({ k: 3, x: b.x, y: (ya + yb) / 2, z: b.z, b0: C.rT + 3, b1: (yb - ya) / 2, b2: 1.5, yaw, s: st.s, u: 0, rad: C.rT + 3, set: st.i }); bx(st.y + st.gh / 2, top); bx(bot, st.y - st.gh / 2); }
   function rushPieces(S) { const out = [], f2 = s => { const f = cfr(s); return Math.atan2(f.tx, f.tz); };
-    for (const st of setsOf(S)) { const s = st.s, W0 = cParam(s).W + 14, yaw = f2(s), box = (ua, ub, ya, yb, th) => { const p = cpt(s, (ua + ub) / 2); out.push({ k: 3, x: p[0], y: (ya + yb) / 2, z: p[1], b0: (ub - ua) / 2, b1: (yb - ya) / 2, b2: th, yaw, s, u: (ua + ub) / 2, rad: (ub - ua) / 2, set: st.i }); };
+    for (const st of setsOf(S)) { if (st.cave) { cavePieces(S.cave, st, out); continue; } const s = st.s, W0 = cParam(s).W + 14, yaw = f2(s), box = (ua, ub, ya, yb, th) => { const p = cpt(s, (ua + ub) / 2); out.push({ k: 3, x: p[0], y: (ya + yb) / 2, z: p[1], b0: (ub - ua) / 2, b1: (yb - ya) / 2, b2: th, yaw, s, u: (ua + ub) / 2, rad: (ub - ua) / 2, set: st.i }); };
       if (st.type === 'gate') { const gs = [[st.u - st.gw / 2, st.u + st.gw / 2]]; if (st.ring && st.ring.g2) gs.push([st.ring.u - st.ring.g2 / 2, st.ring.u + st.ring.g2 / 2]); gs.sort((a, b) => a[0] - b[0]); let lo = -W0; for (const g of gs) { if (g[0] > lo + 1) box(lo, g[0], -44, -8, 1.2); lo = g[1]; } if (lo < W0 - 1) box(lo, W0, -44, -8, 1.2); }  // panels around the gap (and the ring's narrower second gap)
       else if (st.type === 'pillar') for (const sg of [-1, 1]) { const up = st.u + sg * (st.gw / 2 + 2.5); if (Math.abs(up) > cParam(s).W + 4) continue; const p = cpt(s, up); out.push({ k: 5, x: p[0], y: 0, z: p[1], b0: -8, b1: 2.5, b2: 0, yaw: 0, s, u: up, rad: 2.5, set: st.i }); }
       else if (st.type === 'lowbar') box(-W0, W0, FL - 8, st.y - 6, 1.5); else if (st.type === 'highbar') box(-W0, W0, st.y + 7, -6, 1.5);
@@ -281,6 +303,8 @@ var ROAD = (() => {
       if (st.ring) { const p = cpt(s, st.ring.u); out.push({ k: 'ring', x: p[0], y: st.ring.y, z: p[1], nx: d[0], nz: d[1], rad: st.ring.rad, m: 2, s, set: st.i, bonus: 1 }); } });
     // Openings and cave halls have no sets: their bonus ring sits off the line (to one side and lower in an Opening; to the side of the gallery in a cave hall)
     if (S.beat === 'opening') { const sm = (S.s0 + S.s1) / 2, rt = rtV(vEnv(sm)), L0 = lineAt(sm), du = Math.min(.55 * S.W, (S.L / 2) ** 2 / (12 * rt), 18) * (r() < .5 ? -1 : 1), p = cpt(sm, L0.u + du), d = dirAt(sm); out.push({ k: 'ring', x: p[0], y: L0.y - 4, z: p[1], nx: d[0], nz: d[1], rad: 3, m: 2, s: sm, set: -1, bonus: 1, du }); }
+    for (const st of sets) if (st.cave && st.type === 'teeth') { const b = caveBase(S.cave, st.s - 1.6); for (const [ye, side] of [[st.y + st.gh / 2, 'bottom'], [st.y - st.gh / 2, 'top']]) { const pts = []; for (let u = -S.cave.rT; u <= S.cave.rT; u += 3) pts.push([b.x + u * b.nx, ye, b.z + u * b.nz]); out.push({ k: 'haz', rush: 1, type: 'edge', pts, side, x: b.x, y: ye, z: b.z, dx: b.tx, dz: b.tz, s: st.s, set: st.i, tier: st.tier }); } }  // glowing edges on both teeth
+    if (S.cave) { const c = S.cave.uturn[0], pts = []; for (let y = c.y - 4; y <= -16; y += 2.5) pts.push([c.x, y, c.z]); out.push({ k: 'fish', pts, column: 1 }); }  // the hall: a column of fish rising to the skylight, the mid-cave breather
     if (S.cave) { const c = S.cave.uturn[0]; out.push({ k: 'ring', x: c.x + c.nz * 9, y: c.y, z: c.z - c.nx * 9, nx: c.nx, nz: c.nz, rad: 3, m: 2, s: c.s, set: -1, bonus: 1, cave: 1 }); }
     if (S.beat === 'opening') for (let k = 0; k < 5; k++) { const sA = S.s0 + 20 + k * (S.L - 50) / 5, u0 = (r() - .5) * 50, o = 4 + r() * 6, pts = []; for (let q = 0; q < 14; q++) { const s = sA + q * 2.8, p = cpt(s, u0 + 6 * Math.sin(q * .45)); pts.push([p[0], clp(fl(p[0], p[1]) + o, -40, -12), p[1]]); } out.push({ k: 'fish', pts }); }
     // (no free fish along runs or caves: rebuilding the shoal means taking the line)
