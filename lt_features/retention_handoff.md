@@ -1,6 +1,28 @@
 # Handoff: Lumen Tide playtime and retention push (CrazyGames Basic Launch)
 
-Written 2026-12-02. Goal from the owner: **raise average playtime toward 10 minutes**. Basic Launch numbers are below every target. Nothing in this plan has been implemented yet.
+Written 2026-12-02. Goal from the owner: **raise average playtime toward 10 minutes**. Basic Launch numbers are below every target. Section 0 lists what has been implemented since (same day); sections 1–5 are the original plan.
+
+## 0. Implemented (2026-12-02, branch `claude/intelligent-brahmagupta-h6w1x1`)
+
+Backups from before this pass: `game/ls.pre_retention.js`, `game/meta.pre_retention.js`, `game/ui.pre_retention.js`.
+
+| Plan item | What shipped | Where |
+|---|---|---|
+| 1. First cash-in | A new player's first dive (`PROG.fd` unset) gets `starterRun()`: 18 fish in a straight line from the spawn into a **gold** ring 100–160 m ahead. It tries the open heading and ±0.2/0.4/0.7 rad, and checks ring clearance and a clear path. The ring is flagged `starter`: it doesn't count toward ring totals or dive completion. The opening hint says "Follow the glowing fish into the gold ring ahead!". `PROG.fd` is set when the dive ends. The pearl thresholds are unchanged: 18 fish × gold = 342 points. | `ls.js` `starterRun`, `startDive`, `ringsDone`, `tutStart`, `finish` |
+| 2. Steer without clicking | New desktop default, point to steer (`ST.mc = 0`): the swimmer turns toward the cursor, measured from the screen centre, with a 6% dead zone. Full turn is at 48% of the half-screen, scaled by Aim sensitivity, and Invert climb applies. The cursor only steers after the mouse has moved during the dive, so the cursor left on the PLAY button does nothing. It lets go after 4 s of a still mouse, and at once when the mouse leaves the page. The crosshair cursor is shown during play. Pointer lock is now an option: Settings → Controls → "Mouse steering: Capture the mouse (click)". No click is needed in the default mode, so there's no Chrome "press Esc" banner. The How-to text and hint follow the setting. | `ls.js` `CUR`, `curOn`, `curAx`, `curStyle`, `step`, `lockPointer`; `ui.js` `#smc`, `ctlHTML` |
+| 3. Idle assist | After 2 s with no input (no keys, stick, drag, mouse aim or active cursor), `autopilot(12)` blends in. It eases to 55% strength over 1.5 s and steers toward the nearest free fish ahead, or the next ring once the tail is ≥12. It turns back from the edge. Any input zeroes `G.idle` and drops it the same frame. It's off in Endless and in `?auto`. | `ls.js` `step`, `autopilot(ringN)` |
+| 4. No-WebGPU beacons | `beacon('boot')` on load and `beacon('nogpu', reason)` in `__GAME.nogpu`. They send only the browser and OS family, in the query format `tools/stats.php` / `stats_worker.js` accept. **Off until `STATS_URL` (top of `ls.js`) is set** to the hosted endpoint. Never sent with `?debug`. | `ls.js` `STATS_URL`, `beacon` |
+| 5. No dead end | Pass: the end card's first button ("Next dive") starts by itself after 5 s, with a visible "in N" countdown. "Stay on this screen" cancels it, and the countdown holds while the tab is hidden. Fail: "Try again" is first and focused, and Space/Enter restarts. Every end card has an Endless button: "Keep swimming in Endless" after the first dive, "Endless: <today's sea>" after later dives. After dive 3 the auto-continue goes to Endless. | `ls.js` `card(…, auto)`, `finish` |
+| 6. Faster rewards | Dives pay `floor(score/100) + 5×pearls` (was /250). There's a one-time +100 first-dive bonus. Skins cost 100 / 200 (were 150 / 250). Endless pays 5 per 500 m up to 150 a day (was 2 and 40), and the "500 m swum" pop shows the +SD. The end card and pause card show a bar toward the cheapest locked item ("◎ 62 / 100 to the Abyss Lantern skin", or "You can unlock … on the main menu"). | `meta.js` `metaFinish`, `nextGoal`, `goalHTML`, `SKIN_PRICE`, `ENDSD_*`, `FIRST_BONUS` |
+| 7. Endless surfaced | See item 5. Its payouts now keep going for ~10 minutes of swimming a day. | |
+| 8. Reason to return | Daily gift button above PLAY in the menu (pulsing gold, hidden once claimed). It pays 20/30/40/50/60/80/100 ◎ for streak days 1–7+, and the streak resets after a missed day. It's stored in `META.gift`, which merges across devices via the CrazyGames save (the later claim wins). End cards add "Tomorrow: a brand-new Endless sea, fresh daily tides and day N of your gift streak (+X ◎)". | `meta.js` `GIFT`, `gift*`, `tomorrowHTML`; `ui.js` `#mgift` |
+
+Rough first-session economy now: a first dive of ~1,500 points with 1 pearl pays 15 + 5 + 100 bonus. Achievements add ~50 (first fish, first cash, gold, tail 10, pearl), the day-1 gift adds 20, and a daily tide may add 30. That's ≈ 190–220 ◎ after one dive, enough for the first skin (100) at once and the Shellback (300) during the second dive or ~5 minutes of Endless.
+
+Not verified on real hardware yet. The cloud container only has SwiftShader WebGPU, which renders the scene black and runs very slowly. Run the Mac checks in section 4: `firstmin.mjs` (target: a cash-in by ~20 s hands-off), `aimdown.mjs` (adapt for point-to-steer), `flow.mjs`, `sizes.mjs` (the gift button and end-card countdown at the 10 sizes), `keys.mjs`/`bypass.mjs`, `startlag.mjs`. Then rebuild the upload zip.
+
+---
+
 
 Read `CLAUDE.md` first. It covers the build, the layout, the debug keys and the rule that only the Endless build (`src/stream.src.html` + `game/ls.js` + `game/ui.js` + `game/meta.js`) is developed. Don't run game-critic agents unless asked.
 

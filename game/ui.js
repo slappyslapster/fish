@@ -1,5 +1,5 @@
 function ctlHTML() { return TOUCH ? '<b class=k>Touch</b><span><kbd>drag</kbd> anywhere to steer toward the white reticle</span><span><kbd>HOVER</kbd> / <kbd>DASH</kbd> button, bottom right · <kbd>❚❚</kbd> pause</span><span>Prefer a stick? Settings → Touch controls</span>'
-  : '<b class=k>Mouse</b><span><kbd>click</kbd>, then move the mouse to steer · <kbd>right button</kbd> hover / dash</span><b class=k>Keys</b><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows steer · <kbd>Space</kbd> / <kbd>Shift</kbd> hover / dash</span><span><kbd>P</kbd> pause · <kbd>R</kbd> restart</span>'; }
+  : '<b class=k>Mouse</b><span>' + (ST.mc ? '<kbd>click</kbd>, then move the mouse to steer' : 'point where you want to swim: the swimmer turns toward the cursor') + ' · <kbd>right button</kbd> hover / dash</span><b class=k>Keys</b><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows steer · <kbd>Space</kbd> / <kbd>Shift</kbd> hover / dash</span><span><kbd>P</kbd> pause · <kbd>R</kbd> restart</span>'; }
 // ------------------------------------------------------------------ UI: markup, icons and the themed stylesheet
 // glyphs: small inline SVGs; ◎ in any UI string becomes the sand-dollar coin, 🏆 the trophy
 const SVG = (d, extra = '') => `<svg class=ic viewBox="0 0 24 24" aria-hidden=true ${extra}>${d}</svg>`;
@@ -40,27 +40,28 @@ ui.innerHTML = `
 <div id=hud class="hide${TOUCH ? ' touch' : ''}">
  <div id=sc class=plate><div class=scrow><b id=scv>0</b><small id=mtx></small></div><div id=mtr><i id=mfill></i><s style="left:var(--p1)"></s><s style="left:var(--p2)"></s><s style="left:100%"></s></div><b id=stk></b><div class=chips><small id=rgs></small><small id=sec></small></div></div>
  <div id=mapw><canvas id=mmap width=200 height=200></canvas></div><div id=mleg><span><b style=color:#ffd24a>●</b>fish</span><span><b>○</b>ring</span><span><b style=color:#7fffe0>◎</b>cave</span><span><b>⌂</b>landmark</span></div>
- <div id=sun class=plate><svg viewBox="0 0 120 44" width=120 height=44><path d="M8 40 A52 52 0 0 1 112 40" fill=none stroke="#ffffff2a" stroke-width=3 stroke-linecap=round /><path d="M2 41h116" stroke="#7fe9ff55" stroke-width=2 /><circle id=sund r=6 cx=8 cy=40 fill="#ffd27a"/></svg><small id=tmr>4:30</small></div>
+ <div id=sun class=plate><svg viewBox="0 0 120 44" width=120 height=44><path d="M8 40 A52 52 0 0 1 112 40" fill=none stroke="#ffffff2a" stroke-width=3 stroke-linecap=round /><path d="M2 41h116" stroke="#7fe9ff55" stroke-width=2 /><circle id=sund r=6 cx=8 cy=40 fill="#ffd27a"/></svg><small id=tmr>4:30</small><small id=sung></small></div>
  <div id=dst class=plate><b id=dstv>0 m</b><small id=dstb></small></div>
  <div id=hr><button id=bp class=ib aria-label=Pause>${IC.pause}</button></div>
  <div id=tail class=plate><span class=tico>${IC.fish}</span><b id=tln>0</b><span id=kys></span><small id=tsp>8 m/s</small></div>
  <div id=abl class=hide><i class=cdr></i><span class=aico></span><small></small></div>
  <div id=ret></div><div id=wrn>!</div><div id=nxr><i>➤</i><small></small></div><div id=lbls></div><div id=pops></div>
- <div id=hint></div><div id=flash></div>
+ <div id=dusk></div><div id=hint></div><div id=flash></div>
  <div id=tc class=${TOUCH ? '' : 'hide'}><div id=joy class=hide><i id=knob></i></div><button id=bflare><i class=cdr></i><span class=aico>${IC.wing}</span><b>HOVER</b></button></div>
 </div>
 <div id=menu class=scr>
  <div id=logo><b class=l1>LUMEN TIDE</b><small>a shoal of light · a setting sun</small></div>
- <div id=mico><button id=mdly class="ib pill" aria-label="Daily objectives">${IC.cal}<b id=mdlyn>0/3</b></button><button id=mbest class=ib aria-label="Best dives" title="Best dives">${IC.board}</button><button id=mach class=ib aria-label=Achievements title=Achievements>${IC.trophy}<i id=machn></i></button><button id=mhow class=ib aria-label="How to play" title="How to play">${IC.help}</button><button id=mset class=ib aria-label=Settings title=Settings>${IC.gear}</button></div>
+ <div id=mico><button id=mdly class="ib pill" aria-label="Daily objectives">${IC.cal}<b id=mdlyn>0/3</b></button><button id=mbest class=ib aria-label="Best dives" title="Best dives">${IC.board}</button><button id=mach class=ib aria-label=Achievements title=Achievements>${IC.trophy}<i id=machn></i></button><button id=mhow class=ib aria-label="How to play" title="How to play">${IC.help}</button><button id=mshr class="ib hide" aria-label="Tide Shrine" title="Tide Shrine">${IC.star}</button><button id=mset class=ib aria-label=Settings title=Settings>${IC.gear}</button></div>
  <div id=dlyw><div id=dly class=pan></div></div>
  <div id=stage><button id=cprev class="ib arw" aria-label="Previous swimmer">${IC.left}</button><button id=cnext class="ib arw" aria-label="Next swimmer">${IC.right}</button></div>
  <div id=cinfo><div id=cdots></div><div id=cname></div><div id=cstat></div><div id=cskins></div><div id=cactw><button id=cact></button><small id=cnote></small></div></div>
- <div id=mplayw><button id=mplay class="gold big">${IC.play}<span>PLAY<small id=mplays></small></span></button>
-  <div class=row2><button id=mfree>${IC.wave}<span>ENDLESS<small id=msea></small></span></button><button id=mlev>${IC.dive}<span>DIVES<small id=mlevs></small></span></button></div></div>
+ <div id=mplayw><button id=mgift class="gift hide"></button><button id=mplay class="gold big">${IC.play}<span>PLAY<small id=mplays></small></span></button>
+  <div class=row2><button id=mfree>${IC.wave}<span>FREE SWIM<small id=msea></small></span></button><button id=mlev>${IC.dive}<span>DIVES<small id=mlevs></small></span></button></div><div id=mobj></div></div>
  <p id=ld>Shaping the seabed…</p>
 </div>
 <div id=sdb></div>
 <div id=best class="scr hide"><header class=sh><button class="back ib" aria-label=Back>${IC.back}</button><h2>Best dives</h2></header><div class="pan wide"><div id=bstt class=seg></div><div class=fltr><span>Swimmer</span><select id=bsf><option value=-1>All swimmers</option><option value=0>Manta</option><option value=1>Shellback</option><option value=2>Sailfin</option></select></div><div id=bstl></div></div></div>
+<div id=shrine class="scr hide"><header class=sh><button class="back ib" aria-label=Back>${IC.back}</button><h2>Tide Shrine</h2></header><div id=shrb class="pan wide"></div></div>
 <div id=achs class="scr hide"><header class=sh><button class="back ib" aria-label=Back>${IC.back}</button><h2>Achievements</h2></header><div id=achn></div><div id=achl></div></div>
 <div id=levels class="scr hide"><header class=sh><button class="back ib" aria-label=Back>${IC.back}</button><h2>Choose a dive</h2></header><div id=lvl></div><button id=lsw class=ghost><span></span></button></div>
 <div id=how class="scr hide"><header class=sh><button class="back ib" aria-label=Back>${IC.back}</button><h2>How to play</h2></header><div class=howg>
@@ -68,7 +69,8 @@ ui.innerHTML = `
 <div class="pan step"><i>2</i><span class=sico>${IC.ring}</span><b>CASH IN</b><p>Fly through a ring to cash in. <b>Longer tails pay far more</b>: 10 fish = 55, 40 fish = 820. Gold rings pay ×2.</p></div>
 <div class="pan step"><i>3</i><span class=sico>${IC.scissors}</span><b>DON'T GET CUT</b><p>Rock, jellies and your own tail <b>cut</b> it. Grab the loose fish back quickly.</p></div></div>
 <div class="pan txt">
-<p><b class=k>Win</b> Reach the first pearl on the score bar before sunset (6:00).</p>
+<p><b class=k>Tide Run</b> PLAY follows today's tide road. Every cash-in lifts the sun; when it sets, the run is over. Dive again at once and beat your best.</p>
+<p><b class=k>Dives</b> Reach the first pearl on the score bar before sunset (6:00).</p>
 <p><b class=k>Streak</b> No cuts between cash-ins: up to ×3. <b class=k>Graze</b> Skim past rock for a free fish.</p>
 <p><b class=k>Caves</b> Sinkholes (◎ on the map) lead to a gold ring and secret pearls (+500).</p>
 <p><b class=k>Grottos</b> Some mesas hide a locked grotto. Find its key fish (gold for a sealed door, cyan for a veil), keep it in your tail and fly in. Jelly-guarded grottos need no key: slip past the jellies.</p>
@@ -85,6 +87,7 @@ ui.innerHTML = `
 <h3>Controls</h3>
 <label>Aim sensitivity <span class=rg><input id=sse type=range min=.4 max=2 step=.1><b class=pv></b></span></label>
 <label>Invert climb <span class=sw><input id=sin type=checkbox><i></i></span></label>
+<label class=dsk>Mouse steering <select id=smc><option value=0>Point to steer</option><option value=1>Capture the mouse (click)</option></select></label>
 <label class=tch>Touch controls <select id=stc><option value=0>Drag to aim</option><option value=1>Joystick + drag</option></select></label>
 <label class=tch>Hover / dash button <select id=sft><option value=0>Hold</option><option value=1>Toggle</option></select></label>
 <h3>Comfort</h3>
@@ -135,7 +138,11 @@ h1,h2,h3{font-weight:400;margin:0}
 .dob{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"t t r" "b b r" "s s r";gap:2px 8px;padding:9px 0;border-top:1px solid #7ff3ff1c}.dob span{grid-area:t;font-weight:800;font-size:14px;line-height:1.25}.dob .bar{grid-area:b}.dob small{grid-area:s;font-size:12px;color:var(--mut);display:flex;align-items:center;gap:4px}.dob .rw{grid-area:r;align-self:center;display:flex;align-items:center;gap:6px}
 .tier{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px;box-shadow:0 0 0 2px #0006}.t0{background:#c98a4b}.t1{background:#d8e3ea}.t2{background:#ffcf4a}
 .bar{height:8px;border-radius:5px;background:#021620;box-shadow:inset 0 1px 2px #000a;overflow:hidden}.bar>i{display:block;height:100%;width:var(--f,0%);border-radius:5px;background:linear-gradient(90deg,#3cd8ff,#ffe28a);box-shadow:0 0 8px #5ce8ff88}
-.dob.done span{color:#7fffe0}.dob.done .bar>i{background:#7fffe0}
+.dob.done span{color:#7fffe0}
+#ui button.gift{height:52px;font-size:20px;justify-content:flex-start;padding:0 14px;gap:10px;background:linear-gradient(#6a4c12,#3a2a0c);border-color:#ffd76a;color:#ffe7a0;animation:gft 1.2s ease-in-out infinite alternate}#ui button.gift .ic{width:26px;height:26px}#ui button.gift.hide{display:none}#mgift span{display:flex;flex-direction:column;align-items:flex-start;text-align:left}#ui #mgift small{font:800 13px Nun;color:#ffe7a0cc;display:inline-flex;align-items:center;gap:4px}#ui #mgift small .ic{width:16px;height:16px}@keyframes gft{to{box-shadow:inset 0 1px 0 #fff3,0 4px 0 #0a0702,0 0 0 3px #ffcf4a77,0 0 18px #ffcf4aaa}}
+.goal{margin:8px auto 2px;max-width:400px;display:flex;flex-direction:column;gap:5px;font-size:14px;color:#ffe7a0}.goal span{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap}.goal .ic{width:18px;height:18px}.goal.ok{color:#7fffe0}.goal.ok .bar>i{background:#7fffe0}
+.tmr2{font-size:13px;color:var(--mut);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap}.tmr2 .ic{width:16px;height:16px}
+#ui #cb button .cdn{font:800 14px Nun;opacity:.8;margin-left:4px}#ui #cb button.cnl{height:auto!important;font:800 13px Nun!important;background:none;border:0;box-shadow:none;color:var(--mut);text-decoration:underline;padding:2px}.dob.done .bar>i{background:#7fffe0}
 #ui .dob .rr{width:36px;height:36px;border-radius:12px}#ui .dob .rr .ic{width:20px;height:20px}
 .swl{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mut);padding:4px 0 6px}.swl .ic{width:14px;height:14px}.dbon{display:flex;align-items:center;gap:6px;padding-top:9px;border-top:1px solid #7ff3ff1c;font-size:13px;color:#ffe7a0}.dbon.got{color:#7fffe0}
 #dly .x{display:none}
@@ -248,12 +255,20 @@ kbd{display:inline-block;min-width:16px;padding:2px 7px;margin:0 2px;border-radi
 @media (orientation:landscape) and (max-height:540px){#hud:not(.hide)~#toast{top:auto;bottom:max(12px,env(safe-area-inset-bottom));transform:translate(-50%,200%)}#hud:not(.hide)~#toast.on{transform:translate(-50%,0)}#hint{top:calc(max(8px,env(safe-area-inset-top)) + 58px);bottom:auto!important;max-width:calc(100vw - 440px);font-size:13px;padding:6px 10px 6px 8px}#hint:before{width:20px;height:20px}}#flash{inset:0;background:radial-gradient(#0000 45%,#c040ff70);opacity:0;pointer-events:none}
 #tc{inset:0}#joy{width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:3px solid #9ef8;background:radial-gradient(#0a304066,#0a304022);left:0;top:0;pointer-events:none}#knob{position:absolute;left:34px;top:34px;width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#9effff 60%,#3cb8d0);box-shadow:0 3px 8px #0008}
 #ui #bflare{position:absolute!important;right:max(5vw,env(safe-area-inset-right));bottom:max(9vh,env(safe-area-inset-bottom));width:100px;height:100px;border-radius:50%;padding:0;flex-direction:column;gap:0;font-size:15px;letter-spacing:.08em}#bflare>*{pointer-events:none}#bflare .cdr{position:absolute;inset:-7px;width:auto;height:auto}#bflare .aico .ic{width:34px;height:34px}#ui #bflare.on{filter:brightness(1.35);transform:scale(.94)}#bflare.cool{opacity:.55}#bflare.pulse{animation:pu 1s infinite}@keyframes pu{50%{box-shadow:0 0 30px #8ff}}
+#hud.run #mtr s{display:none}#hud.run #mtr{--p1:200%;--p2:200%}#sung{position:absolute;right:6px;top:2px;font:400 15px Lil;color:#ffe9a0;text-shadow:0 2px 0 #000a;opacity:0;transform:translateY(6px);transition:opacity .25s,transform .25s}#sung.on{opacity:1;transform:none}
+#dusk{inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at 50% 60%,#2a104000 30%,#3b1a6699 100%);mix-blend-mode:multiply;transition:opacity .6s}
+.chips .gft{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:9px;background:#3b1f5acc;border:1px solid #e2a6ff99;color:#f0d6ff;font:400 13px Lil;animation:bump 1.4s infinite}
+#card.runc .rsub{margin:2px 0 6px;font:800 14px Nun;color:var(--mut)}#card.runc .rbest{margin:4px 0;font:800 15px Nun;color:#cff6ff}#card.runc .miss{margin:6px 0;font:800 15px Nun;color:#ffe9a0}
+#cb button .kb{margin-left:8px;padding:1px 7px;border-radius:7px;background:#4a210022;border:1px solid #4a210055;font:800 12px Nun;letter-spacing:0;text-shadow:none}
+#ui #cb button.sm{height:40px!important;font-size:15px!important;align-self:center;padding:0 22px;background:#04202cb0;box-shadow:none;border-color:#62e6ff44}
+#mobj:empty{display:none}#mobj{max-width:100%}#shrb{max-width:min(720px,94vw);margin:0 auto}
 #hud.free #sc,#hud.free #sun{display:none!important}#hud:not(.free) #dst{display:none}#dst{left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));display:flex;flex-direction:column}#dstv{font:400 28px/1 Lil;color:#fff;font-variant-numeric:tabular-nums;text-shadow:0 3px 0 #02151d}#dstb{font-size:12px;color:var(--mut);margin-top:3px}#hud.dim #dst{display:none!important}#hud.dim #mapw,#hud.dim #mleg,#hud.dim #sc,#hud.dim #sun,#hud.dim #hr,#hud.dim #tail,#hud.dim #abl,#hud.dim #lbls,#hud.dim #tc,#hud.dim #hint,#hud.dim #ret,#hud.dim #nxr,#hud.dim #wrn{display:none!important}
 @media (max-width:760px),(max-height:540px){#mapw{width:118px;height:118px;top:66px;padding:4px}#mmap{width:118px;height:118px}#mleg{display:none}#sc{min-width:0;padding:5px 10px}#scv{font-size:24px}#mtr{width:min(34vw,180px)}#tln{font-size:26px}.tico .ic{width:24px;height:24px}#sun svg{width:96px;height:36px}#tmr{font-size:17px;margin-top:-8px}#ui #bflare{width:86px;height:86px}#ui .ib{width:44px;height:44px}#hint{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 62px)}#abl{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 54px)}}
 @media (max-width:760px) and (orientation:portrait){.howg{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}#sun{left:auto;right:calc(max(12px,env(safe-area-inset-right)) + 52px);transform:none;padding:0 8px 2px}#sun svg{width:78px;height:30px}#tmr{font-size:16px;margin-top:-7px}#mtr{width:min(30vw,130px)}#mapw{top:72px}#hud:not(.hide)~#toast{top:calc(max(10px,env(safe-area-inset-top)) + 196px)}#tc:not(.hide)~#hint,#hint{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 170px)}}
+@media (orientation:landscape) and (max-height:540px){#ui button.gift{height:40px;font-size:16px}#ui #mgift small{font-size:12px}.goal{font-size:13px;margin:4px auto 0}.tmr2{font-size:12px;margin:4px 0}}
 @media (orientation:landscape) and (max-height:540px){.howg{grid-template-columns:repeat(3,1fr)}.step p{font-size:13px}#ui #cb button,#ui #cb button:first-child{height:44px;font-size:17px}#cb{flex-direction:row;flex-wrap:wrap}#ui #cb button{flex:1;min-width:130px}.modal{padding-bottom:14px;width:min(640px,94vw)}.sbig{font-size:40px}.tiles{grid-template-columns:repeat(6,1fr);margin:8px 0}.tiles b{font-size:17px}#cs p{margin:6px 0}}
 @media (prefers-reduced-motion:reduce){#ui *{animation:none!important;transition:none!important}}`;
 document.head.appendChild(css);
-if (!TOUCH) for (const e of ui.querySelectorAll('.tch')) e.classList.add('hide');
+if (!TOUCH) for (const e of ui.querySelectorAll('.tch')) e.classList.add('hide'); else for (const e of ui.querySelectorAll('.dsk')) e.classList.add('hide');
 // switch between touch and mouse/keyboard UI (the CrazyGames SDK reports the device type after start-up)
-function setTouch(v) { v = !!v; if (v === TOUCH) return; TOUCH = v; $('#hud').classList.toggle('touch', v); $('#tc').classList.toggle('hide', !v); for (const e of ui.querySelectorAll('.tch')) e.classList.toggle('hide', !v); $('#howctl').innerHTML = ctlHTML(); if (typeof carDraw === 'function' && G.st === 'menu') carDraw(); }
+function setTouch(v) { v = !!v; if (v === TOUCH) return; TOUCH = v; $('#hud').classList.toggle('touch', v); $('#tc').classList.toggle('hide', !v); for (const e of ui.querySelectorAll('.tch')) e.classList.toggle('hide', !v); for (const e of ui.querySelectorAll('.dsk')) e.classList.toggle('hide', v); $('#howctl').innerHTML = ctlHTML(); if (typeof carDraw === 'function' && G.st === 'menu') carDraw(); }
