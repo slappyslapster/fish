@@ -32,15 +32,17 @@ var DREW = [30, 40, 60], DBONUS = 50, ENDSD_CAP = 150, ENDSD_STEP = 5, FIRST_BON
 var GIFT = [20, 30, 40, 50, 60, 80, 100];
 function today() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function hstr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
-function metaDefault() { return { v: 1, sd: 0, own: [1, 0, 0], skins: [[1, 0, 0], [1, 0, 0], [1, 0, 0]], ink: 0, sel: 0, skin: [0, 0, 0], ach: {}, days: [], daily: { date: '', ids: [], prog: [0, 0, 0], done: [0, 0, 0], rr: 0, bonus: 0 }, hs: [[], [], [], []], endSD: { date: '', n: 0 }, tot: { shell: 0 }, gift: { d: '', n: 0 }, fdb: 0 }; }
-function metaLoad() { const m = Object.assign(metaDefault(), LS.get('meta', {})); for (const k of ['own', 'skin']) if (!Array.isArray(m[k]) || m[k].length < 3) m[k] = metaDefault()[k]; if (!Array.isArray(m.hs) || m.hs.length < 4) m.hs = metaDefault().hs; return m; }
+function metaDefault() { return { v: 1, sd: 0, own: [1, 0, 0], skins: [[1, 0, 0], [1, 0, 0], [1, 0, 0]], ink: 0, sel: 0, skin: [0, 0, 0], ach: {}, days: [], daily: { date: '', ids: [], prog: [0, 0, 0], done: [0, 0, 0], rr: 0, bonus: 0 }, hs: [[], [], [], [], []], endSD: { date: '', n: 0 }, tot: { shell: 0 }, gift: { d: '', n: 0 }, fdb: 0 }; }
+function metaLoad() { const m = Object.assign(metaDefault(), LS.get('meta', {})); for (const k of ['own', 'skin']) if (!Array.isArray(m[k]) || m[k].length < 3) m[k] = metaDefault()[k]; if (!Array.isArray(m.hs) || m.hs.length < 4) m.hs = metaDefault().hs; while (m.hs.length < 5) m.hs.push([]); return m; }  // hs[4]: Tide Run (score, metres, zone)
 META = metaLoad();
 function metaSave() { LS.set('meta', META); try { if (CG.sdk && CG.sdk.data) CG.sdk.data.setItem('lt_meta', JSON.stringify(META)); } catch (e) {} }
 // CrazyGames cloud save: unlocks, achievements and score lists merge as a union; the balance takes the larger of the two, never the sum
 function metaCloud() { try { const S = CG.sdk; if (!S) return; if (S.data) { const raw = S.data.getItem('lt_meta'); if (raw) { const c = Object.assign(metaDefault(), JSON.parse(raw)), m = META;
       for (let i = 0; i < 3; i++) { m.own[i] = m.own[i] || c.own[i] ? 1 : 0; for (let j = 0; j < 3; j++) m.skins[i][j] = m.skins[i][j] || (c.skins[i] && c.skins[i][j]) ? 1 : 0; }
       m.ink = m.ink || c.ink ? 1 : 0; m.sd = Math.max(m.sd, c.sd); for (const k in c.ach) if (!m.ach[k]) m.ach[k] = c.ach[k]; m.days = [...new Set([...m.days, ...(c.days || [])])];
-      for (let i = 0; i < 4; i++) { const key = e => (e.s || e.m) + '|' + e.d + '|' + e.w; const seen = new Set(m.hs[i].map(key)); for (const e of c.hs[i] || []) if (!seen.has(key(e))) m.hs[i].push(e); m.hs[i].sort((a, b) => (b.s || b.m) - (a.s || a.m)); m.hs[i].length = Math.min(m.hs[i].length, 10); }
+      if (RUNMETA && RUNMETA.merge) m.run = RUNMETA.merge(m.run, c.run);  // run objectives, perks and bests (runmeta.js owns the rule)
+      if (m.run && c.run && c.run.hzSeen) m.run.hzSeen = Object.assign({}, c.run.hzSeen, m.run.hzSeen);  // hazards.js first-sight flags: OR'd
+      for (let i = 0; i < 5; i++) { m.hs[i] = m.hs[i] || []; const key = e => (e.s || e.m) + '|' + e.d + '|' + e.w; const seen = new Set(m.hs[i].map(key)); for (const e of c.hs[i] || []) if (!seen.has(key(e))) m.hs[i].push(e); m.hs[i].sort((a, b) => (b.s || b.m) - (a.s || a.m)); m.hs[i].length = Math.min(m.hs[i].length, 10); }
       if (c.daily && c.daily.date > m.daily.date) m.daily = c.daily; else if (c.daily && c.daily.date === m.daily.date) for (let i = 0; i < 3; i++) { m.daily.prog[i] = Math.max(m.daily.prog[i], c.daily.prog[i] || 0); m.daily.done[i] = m.daily.done[i] || c.daily.done[i] ? 1 : 0; }
       if (c.gift && c.gift.d > (m.gift.d || '')) m.gift = c.gift; m.fdb = m.fdb || c.fdb ? 1 : 0;
       metaSave(); } else metaSave(); }
@@ -82,7 +84,7 @@ function DE(kind, v = 1) { const d = META.daily; if (!d.ids.length) return; let 
 function onFish() { DE('fish'); achGive('first_light'); onTail(); }
 function onTail() { const n = G.n; DE('tail', n); if (n >= 10) achGive('tail10'); if (n >= 40) achGive('tail40'); if (n >= 80) achGive('tail80'); }
 function onCash(n, val, m, dash) { DE('cash'); DE('cashn', n); achGive('first_cash'); if (val >= 500) achGive('cash500'); if (val >= 2000) achGive('cash2000'); if (m === 2) achGive('gold');
-  if (!D.free) { G.diveRings = (G.diveRings || 0) + 1; DE('rings', G.diveRings); }
+  if (!D.free || D.run) { G.diveRings = (G.diveRings || 0) + 1; DE('rings', G.diveRings); }
   if (dash) { DE('dashring'); if (n >= 30) achGive('slip'); }
   if (n >= 10) { G.cleanRun = (G.cleanRun || 0) + 1; if (G.cleanRun >= 3) { achGive('streak'); DE('streak'); G.cleanRun = 0; } } else G.cleanRun = 0; }
 function onCut() { G.cleanRun = 0; }
@@ -94,20 +96,21 @@ function onShell() { G.shellBlocks++; META.tot.shell = (META.tot.shell || 0) + 1
 function onWhaleSing() { DE('whale'); achGive('whale'); G.whaleM = G.sessM; }
 function onMantas() { DE('mantas'); achGive('mantas'); G.mantaM = G.sessM; }
 // the shell: absorbs one cut, then a 25 s recharge. Returns true when the cut was blocked
-function shellBlock() { if (SWI !== 1 || G.shellCd > 0 || G.n <= 0) return false; G.shellCd = 25; G.shellFx = 1; pop('SHELL BLOCK', '#8ff', 1); tone(520, 260, .5, .18, 'triangle'); onShell(); return true; }
+function shellBlock() { if (SWI !== 1 || G.shellCd > 0 || G.n <= 0) return false; G.shellCd = 25 * cdm(); G.shellFx = 1; pop('SHELL BLOCK', '#8ff', 1); tone(520, 260, .5, .18, 'triangle'); onShell(); return true; }
 // per frame: swimmer abilities, Endless distance (only while the player has steered in the last 10 s), guaranteed encounters, caves
 function metaTick(dt) { toastTick(dt); if (G.st !== 'play') return;
   G.shellCd = Math.max(0, (G.shellCd || 0) - dt); G.shellFx = Math.max(0, (G.shellFx || 0) - dt * 1.6);
   const was = G.dashT > 0; G.dashT = Math.max(0, (G.dashT || 0) - dt); G.dashCd = Math.max(0, (G.dashCd || 0) - dt); G.dashWin = G.dashT > 0 || was ? 1 : 0;  // "during a Dash" includes the frame it ends
   if (SWI === 2) { const b = $('#bflare'); if (b) b.classList.toggle('cool', G.dashCd > 0); }
   if (!D.free) return;
-  if (performance.now() - INP_T < 10000) { const m0 = G.sessM; G.sessM += G.v * dt; DE('endm', G.sessM - m0); if (G.sessM >= 5000) achGive('haul');
+  // Free Swim only: Tide Run pays by score and zone at the end of the run
+  if (performance.now() - INP_T < 10000 && !D.run) { const m0 = G.sessM; G.sessM += G.v * dt; DE('endm', G.sessM - m0); if (G.sessM >= 5000) achGive('haul');
     const k0 = Math.floor(m0 / 500), k1 = Math.floor(G.sessM / 500); if (k1 > k0) { const got = endSD(ENDSD_STEP * (k1 - k0)); pop(fmtM(k1 * 500) + ' swum' + (got ? '  +' + got + ' ◎' : ''), '#ffe9c0', 1); }
     if (G.endBest > 0 && !G.bestTold && G.sessM > G.endBest) { G.bestTold = 1; pop('NEW LONGEST SWIM', '#7fffe0', 1); SFX.pearl(1); } }
   { const k = Math.floor(G.sessM / 10); if (k !== G.dstK) { G.dstK = k; $('#dstv').textContent = fmtM(G.sessM); $('#dstb').textContent = G.endBest > 0 ? (G.sessM > G.endBest ? 'new best!' : 'best ' + fmtM(G.endBest)) : 'your first long swim'; } }
   // a whale or a manta group is guaranteed while that daily is active (after ~300 m), and for everyone after 2 km without one
   const wNeed = (dailyWants('whale') && G.sessM > 300) || G.sessM - (G.whaleM || 0) > 2000; if (wNeed && !WHL[0].on && !WHL[1].on) { whaleSpawn(WHL[0], true); const w = WHL[0], a = G.yaw + .25; w.x = G.x + Math.sin(a) * 140; w.z = G.z + Math.cos(a) * 140; w.h = G.yaw + Math.PI + .5; w.nx = 0; G.whaleM = G.sessM - 1500; }
-  const mNeed = (dailyWants('mantas') && G.sessM > 400) || G.sessM - (G.mantaM || 0) > 2000; if (mNeed && !MG.on) { mantaSpawn(true); MG.by = Math.max(-24, Math.min(-10, G.y)); MG.y = MG.by; MNT.forEach(m => m.y = MG.y); G.mantaM = G.sessM - 1500; }
+  const mNeed = (dailyWants('mantas') && G.sessM > 400) || G.sessM - (G.mantaM || 0) > 2000; if (mNeed && !MG.on) { mantaSpawn(true); MG.by = Math.max(-24, Math.min(-10, G.y)); MG.y = MG.by; MNT.forEach(m => { if (!m.dark) m.y = MG.y; }); G.mantaM = G.sessM - 1500; }
   if (MG.on && !MG.met && Math.hypot(MG.x - G.x, MG.z - G.z) < 60) { MG.met = 1; onMantas(); }
   // caves: inside a tunnel or chamber for 3 s
   let inC = false; for (const C of CSYS) { if (Math.hypot(G.x - C.x, G.y - C.y, G.z - C.z) > C.R + 40) continue; for (const q of C.segs) { const ax = q[0], ay = q[1], az = q[2], ex = q[4] - ax, ey = q[5] - ay, ez = q[6] - az, l2 = ex * ex + ey * ey + ez * ez || 1, t = clamp(((G.x - ax) * ex + (G.y - ay) * ey + (G.z - az) * ez) / l2, 0, 1), r = Math.abs(q[3] < 0 ? -q[3] : q[3] + (q[7] - q[3]) * t); if (Math.hypot(G.x - ax - ex * t, G.y - ay - ey * t, G.z - az - ez * t) < r * .8) { inC = true; break; } } if (inC) break; }
@@ -117,7 +120,7 @@ function endSD(n) { const t = today(), e = META.endSD; if (e.date !== t) { e.dat
 // ---- best dives (top 10 per dive, CrazyGames username or "You"; Endless keeps the longest swims)
 function hsAdd(i, e) { const L = META.hs[i]; L.push(e); L.sort((a, b) => (b.s || b.m || 0) - (a.s || a.m || 0)); L.length = Math.min(L.length, 10); metaSave(); return L.indexOf(e) + 1; }
 function hsEntry(v) { return Object.assign({ n: CGNAME || 'You', w: SWI, d: today() }, v); }
-function endlessSubmit() { if (!D || !D.free || !(G.sessM > 50) || G.hsDone) return; G.hsDone = 1; hsAdd(3, hsEntry({ m: Math.round(G.sessM) })); }
+function endlessSubmit() { if (!D || !D.free || D.run || !(G.sessM > 50) || G.hsDone) return; G.hsDone = 1; hsAdd(3, hsEntry({ m: Math.round(G.sessM) })); }
 // dive end: pearls, clean run, score, rings, Sand Dollars, best-dives rank; returns extra end-card html
 function metaFinish(pearls) { const i = G.di; onPearl(pearls); DE('score', G.score); if (pearls >= 1 && G.cuts === 0) { DE('clean'); achGive('untouch'); }
   if (G.rTot && G.rDone >= G.rTot) achGive('rings'); if (diveDone(i)) { achGive('c' + i); achGive('inkmaster'); }
@@ -125,7 +128,7 @@ function metaFinish(pearls) { const i = G.di; onPearl(pearls); DE('score', G.sco
   return `<div class=earn><span>+${sd} ${IC.sd}</span>${fb ? `<span>+${fb} ${IC.sd} first-dive bonus</span>` : ''}${rank ? `<span class=rk2>#${rank} on your ${DIVES[i].n} table</span>` : ''}</div>` + goalHTML(); }
 // the cheapest thing still locked (skins of owned swimmers, the next swimmer, Boiling Ink): shown as a progress bar on the end card and the pause card
 function nextGoal() { const L = []; for (let i = 0; i < 3; i++) { if (!META.own[i]) { L.push({ n: SWIM[i].n, p: SWIM[i].price, sw: 1 }); continue; } for (let j = 1; j < 3; j++) if (!META.skins[i][j]) L.push({ n: SKINS[i][j] + ' skin', p: SKIN_PRICE[j] }); }
-  if (!META.ink) L.push({ n: 'Boiling Ink skin', p: INK_PRICE }); L.sort((a, b) => a.p - b.p); return L[0] || null; }
+  if (!META.ink) L.push({ n: 'Boiling Ink skin', p: INK_PRICE }); if (RUNMETA && RUNMETA.nextPerk) { const q = RUNMETA.nextPerk(); if (q && q.p) L.push({ n: q.n, p: q.p }); } L.sort((a, b) => a.p - b.p); return L[0] || null; }
 function goalHTML() { const g = nextGoal(); if (!g) return ''; const f = Math.min(100, Math.round(100 * META.sd / g.p));
   return `<div class="goal${META.sd >= g.p ? ' ok' : ''}"><span>${META.sd >= g.p ? `${IC.check} You can unlock the <b>${esc(g.n)}</b> on the main menu` : `${IC.sd} ${META.sd} / ${g.p} to the <b>${esc(g.n)}</b>`}</span><div class=bar style="--f:${f}%"><i></i></div></div>`; }
 // ---- daily gift with a streak (Tier 3 retention): one claim a day from the menu; consecutive days climb the GIFT table
@@ -197,11 +200,11 @@ function menuPreview(UF) { if (!CV.vis) { UF[123] = 0; return; } const r = $('#s
   UF[116] = cam.p[0] + dx * d + Fx * MPV.off * sc; UF[117] = cam.p[1] + dy * d + Fy * MPV.off * sc + bob; UF[118] = cam.p[2] + dz * d + Fz * MPV.off * sc; UF[119] = -CV.fs * (MPV.b + .06 * Math.sin(G.wt * .7));
   UF[120] = Fx; UF[121] = Fy; UF[122] = Fz; UF[123] = sc; UF[186] = CV.ci; UF[187] = CV.cs; UF[188] = CV.ci === 1 ? 1 : 0; UF[189] = CV.sp * .5; UF[190] = [12, 4, 0][ST.inkm] || 0; UF[191] = 1.9; }  // 1 + rim .9; the shader reads > 1.5 as 'menu hero: draw in front of the landscape'
 function bestScreen() { scr('#best'); let tab = 0, flt = -1; const draw = () => {
-    $('#bstt').innerHTML = [...DIVES.slice(0, 3).map(d => d.n), 'Endless'].map((n, i) => `<button class="${i === tab ? 'on' : ''}" data-i=${i}>${n}</button>`).join('');
+    $('#bstt').innerHTML = [...DIVES.slice(0, 3).map(d => d.n), 'Free Swim', 'Tide Run'].map((n, i) => `<button class="${i === tab ? 'on' : ''}" data-i=${i}>${n}</button>`).join('');
     for (const e of $('#bstt').querySelectorAll('button')) e.onclick = () => { SFX.click(); tab = +e.dataset.i; draw(); };
-    const L = META.hs[tab].filter(e => flt < 0 || e.w === flt), end = tab === 3;
-    $('#bstl').innerHTML = L.length ? '<div class=lb>' + L.map((e, k) => `<div class=lbr><span class="rk r${k + 1}">${k + 1}</span><span class=nm>${esc(e.n)}<small>${SWIM[e.w] ? SWIM[e.w].n : ''} · ${e.d}</small></span>${end ? '' : pearlRow(e.p || 0)}<span class=vl>${end ? (e.m / 1000).toFixed(2) + ' km' : e.s}</span></div>`).join('') + '</div>'
-      : `<div class=empty>No ${end ? 'swims' : 'scores'} here yet. ${end ? 'Swim in Endless' : 'Finish a dive'} to set one.</div>`; };
+    const L = (META.hs[tab] || []).filter(e => flt < 0 || e.w === flt), end = tab === 3, run = tab === 4;
+    $('#bstl').innerHTML = L.length ? '<div class=lb>' + L.map((e, k) => `<div class=lbr><span class="rk r${k + 1}">${k + 1}</span><span class=nm>${esc(e.n)}<small>${SWIM[e.w] ? SWIM[e.w].n : ''} · ${e.d}${run && e.z ? ' · zone ' + e.z + ' · ' + fmtM(e.m || 0) : ''}</small></span>${end || run ? '' : pearlRow(e.p || 0)}<span class=vl>${end ? (e.m / 1000).toFixed(2) + ' km' : e.s}</span></div>`).join('') + '</div>'
+      : `<div class=empty>No ${end ? 'swims' : 'scores'} here yet. ${end ? 'Swim in Free Swim' : run ? 'Play a Tide Run' : 'Finish a dive'} to set one.</div>`; };
   $('#bsf').value = '-1'; $('#bsf').onchange = () => { flt = +$('#bsf').value; draw(); }; draw(); }
 function achScreen() { scr('#achs'); const got = a => !!META.ach[a[0]], n = ACH.filter(got).length, earned = ACH.filter(got).reduce((s, a) => s + a[3], 0); META.achSeen = META.achSeen || {}; for (const a of ACH) if (got(a)) META.achSeen[a[0]] = 1; metaSave(); metaUI();
   $('#achn').innerHTML = `<span>${n} / ${ACH.length}</span><div class=bar style="--f:${100 * n / ACH.length}%"><i></i></div><span>${IC.sd} ${earned} earned</span>`;
