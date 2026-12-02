@@ -1267,7 +1267,7 @@ let lsRun = '';
 function duskSet(v) { const e = $('#dusk'), q = v.toFixed(2); if (e && e.dataset.v !== q) { e.dataset.v = q; e.style.opacity = q; } }
 function runHud(force) { const best = RUN.best || 0;
   if (G.score !== lsS || force) { lsS = G.score; scv.textContent = G.score; mfill.style.width = (best ? Math.min(100, G.score / best * 100) : 0) + '%'; }
-  duskSet(Math.max(clamp(1 - RUN.light / LIGHT.duskAt, 0, 1) * .8, HAZ && HAZ.duskK ? HAZ.duskK() * .9 : 0));  // dusk, or the Dusk Front closing in
+  duskSet(Math.max(clamp(1 - RUN.light / LIGHT.duskAt, 0, 1) * .3, HAZ && HAZ.duskK ? HAZ.duskK() * .4 : 0));  // only a light edge vignette now: the violet itself is fog in the water (UF[130])
   const chip = (RUNMETA && RUNMETA.pending && RUNMETA.pending() > 0 ? '<b class=gft>' + IC.star + 'GIFT READY</b>' : '')  // earned at a cash-in, handed over when calm water starts
      + (!RUN.first && RUNMETA && RUNMETA.hudHTML ? RUNMETA.hudHTML() || '' : ''), gs = RUN.gainT > 0 ? '+' + Math.round(RUN.gain) + ' s' : '';
   const key = [Math.round(RUN.shown * 4), RUN.zone, Math.ceil(RUN.light), Math.ceil(RUN.grace), gs, Math.round(G.dist / 10), G.score > best, chip].join('|'); if (key === lsRun && !force) return; lsRun = key;
@@ -1483,6 +1483,8 @@ window.__GAME = {
     UF[120] = Math.sin(G.yaw) * cp; UF[121] = Math.sin(pitch); UF[122] = Math.cos(G.yaw) * cp; UF[123] = G.st === 'menu' || G.st === 'load' || G.st === 'loading' ? 0 : PHOTO ? 1e-4 : swim().scale;
     UF[186] = SWI; UF[187] = skinCode(); UF[188] = SWI === 1 && G.shellCd <= 0 ? 1 : 0; UF[189] = G.shellFx || 0; UF[190] = [12, 4, 0][ST.inkm] || 0; UF[191] = G.dashT > 0 ? 1 : 0; if (G.st === 'menu') menuPreview(UF);
     UF[128] = D.sun[0] + (D.sun[1] - D.sun[0]) * k; UF[129] = 0;
+    // violet dusk fog in the water itself (renderer u.env.z; 0 = unchanged): the setting sun under 15 s, or the Dusk Front closing in
+    UF[130] = D.run && G.st !== 'menu' ? Math.max(RUN.light < 15 ? .45 * clamp((15 - RUN.light) / 15, 0, 1) : 0, HAZ && HAZ.duskK ? .6 * clamp(HAZ.duskK(), 0, 1) : 0) : 0;
     UF[124] = G.flapPh; UF[125] = G.flapA; UF[126] = clamp(G.turn * .45, -.5, .5); UF[127] = G.flareK;
     if (D.run) { const dk = G.st === 'runover' ? .5 : RUN.on ? .55 + .45 * clamp(RUN.light / LIGHT.duskAt, 0, 1) : 1; UF[74] *= dk; UF[128] *= dk; }  // dusk: the light under 15 s, night once the sun has set
   },
