@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------ run meta (Worker 4): Tide Gifts (pick 1 of 3, written into MOD), run objectives (endowed, carried over between runs), Tide Shrine perks. Contract: lt_features/tiderun_contract.md
-// Persistent: META.run = { v, n: runs started, obj: [{ id, g: goal, p: progress, rw: Sand Dollars, d: done (replaced next run), a: runs active, st: runs without progress, lp }] (an objective idle for 3 runs, or a one-run one active for 6, is swapped for a fresh one), perks: { light, gift, reroll, wind, ring }, seen: { hazard: 1 }, best: { per-run bests }, avg: { running average of each per-run stat }, done, sdObj, gifts }
+// Persistent: META.run = { v, n: runs started, obj: [{ id, g: goal, p: progress, rw: Sand Dollars, d: done (replaced next run), a: runs active, st: runs without progress, lp }] (an objective idle for 3 runs, or a one-run one active for 6, is swapped for a fresh one), perks: { light, gift, reroll, wind, ring }, seen: { hazard: 1 }, best: { per-run bests }, zseed: zone-3 objective seeded once, avg: { running average of each per-run stat }, done, sdObj, gifts }
 // Cloud merge (metaCloud): RUNMETA.merge(m.run, c.run) — n/done/sdObj/gifts max, perks per key max, seen union, best/avg per key max; obj: the side with more runs wins, same run count merges per id (max p, done if either).
 // Gift flow: a gift is EARNED at a cash-in (every 3rd in zone 1, 4th in zone 2, then every 5th; run 1 also earns one after 40 s of play); wantOffer()/pending() report it and ls.js calls offer(done) when the next rest beat starts.
 // Hazard counters for hazards.js: nipBlock = 1: Dusk Lantern, inside the Dusk Front the light drains ×1 instead of ×2, sandProof = 1: sandfalls scatter no fish (new key), currentRide = push multiplier when swimming WITH a current (1..2), inkSight = 1: fish stay visible in the murk and it dims the light half as fast,
@@ -128,7 +128,10 @@ var RUNMETA = (() => {
   function objHTML(end) { const r = R(); if (!r.obj.length) fillObj([]); const h = r.obj.map((o, i) => rowH(o, i, end)).join(''); return typeof glyph === 'function' ? glyph(h) : h; }
   function giftsHTML() { const L = typeof RUN === 'object' && RUN && Array.isArray(RUN.gifts) ? RUN.gifts : []; if (!L.length) return ''; const c = {}; for (const id of L) c[id] = (c[id] || 0) + 1;
     return `<div class=rmgl>${Object.keys(c).filter(id => GD[id]).map(id => `<span style="--rc:${RAR[GD[id].r].c}">${ic(GD[id].ic)}${GD[id].n}${c[id] > 1 ? ' ×' + c[id] : ''}</span>`).join('')}</div>`; }
-  function endHTML() { if (!S.on && !S.comp.length && !S.p0.length) return ''; bank(); const n = S.comp.length;
+  // after the first run that reaches zone 2: seed 'Reach zone 3' at 2/3 (the zone-3 hazards get a pull); it takes a free slot, else replaces the unfinished objective with the least progress
+  function zseed() { const r = R(), z = Math.max(r.best.zone || 0, S.r.zone || 0); if (r.zseed || z < 2 || z >= 3) return; r.zseed = 1; if (r.obj.some(o => o.id === 'zone' && !o.d)) return; const lv = Math.min(8, r.done / 3 | 0), o = { id: 'zone', g: 3, p: 2, rw: r5(OD.zone.rw * (1 + .1 * lv)), d: 0, a: 0, st: 0, lp: 2 };
+    let i = r.obj.length < 3 ? r.obj.length : -1; if (i < 0) { let q = 2; r.obj.forEach((x, j) => { if (!x.d && x.p / x.g < q) { q = x.p / x.g; i = j; } }); } if (i < 0) { r.zseed = 0; return; } r.obj[i] = o; S.p0[i] = 2; S.f0[i] = 0; if (typeof metaSave === 'function') metaSave(); }
+  function endHTML() { if (!S.on && !S.comp.length && !S.p0.length) return ''; zseed(); bank(); const n = S.comp.length;
     return `<div class=rmend><h4>${ic('star')}Kept from this run<small>${n ? n + ' objective' + (n > 1 ? 's' : '') + ' done · +' + S.sd + ' ◎' : 'progress carries to your next run'}</small></h4>${objHTML(1)}${giftsHTML()}</div>`.replace(/◎/g, typeof IC === 'object' ? IC.sd : '◎'); }
   // ---- shrine
   const SH = { conf: '', ct: 0 };
@@ -147,7 +150,7 @@ var RUNMETA = (() => {
   const cl = v => Math.max(0, Math.min(1, v));
   return {
     reset() { const r = R(), M = MODr(), gone = r.obj.filter(o => o.d).map(o => o.id); if (S.open) { clearInterval(S.iv); const e = typeof document === 'object' && document.getElementById('rmg'); if (e) e.remove(); removeEventListener('keydown', kh, true); }
-      Object.assign(M, MOD0); if (S.on) for (const k of BK) r.avg[k] = r.avg[k] ? +(r.avg[k] * .6 + (S.r[k] || 0) * .4).toFixed(1) : S.r[k] || 0; if (S.on) for (const o of r.obj) { o.a = (o.a || 0) + 1; o.st = o.p > (o.lp == null ? -1 : o.lp) ? 0 : (o.st || 0) + 1; o.lp = o.p; } r.n++; S = fresh(); S.on = 1; S.first = r.n === 1; fillObj(gone); S.p0 = r.obj.map(o => o.p); S.f0 = S.p0.slice();
+      Object.assign(M, MOD0); if (S.on) for (const k of BK) r.avg[k] = r.avg[k] ? +(r.avg[k] * .6 + (S.r[k] || 0) * .4).toFixed(1) : S.r[k] || 0; if (S.on) for (const o of r.obj) { o.a = (o.a || 0) + 1; o.st = o.p > (o.lp == null ? -1 : o.lp) ? 0 : (o.st || 0) + 1; o.lp = o.p; } r.n++; S = fresh(); S.on = 1; S.first = r.n === 1; fillObj(gone); zseed(); S.p0 = r.obj.map(o => o.p); S.f0 = S.p0.slice();
       const P = r.perks; if (typeof RUN === 'object' && RUN) RUN.light += 10 * P.light; M.windTail = P.wind ? 3 : 5; M.restLight = 1 + .1 * P.ring;
       if (P.gift) { const L = pool().filter(g => g.r === 0 && !g.hz); if (L.length) { const g = L[Math.random() * L.length | 0]; take(g, 1); try { pop('TIDE BLESSING: ' + g.n.toUpperCase(), RAR[0].c, 1); } catch (e) {} } }
       if (typeof metaSave === 'function') metaSave(); },
@@ -170,7 +173,7 @@ var RUNMETA = (() => {
     visual() { const M = MODr(), l = S.last; return { catchGlow: cl((M.catchR - 1) / .95), ringPull: cl((M.ringMag - 1) / 1.6), ringSize: cl((M.ringRad - 1) / .85), speed: cl((M.perFish - 1) / .15), loose: cl((M.looseWin - 1) / 1.6), streak: cl((M.streakCap - 4) / 2),
       lightFlow: cl((M.lightPerCash - 1) / .2), ember: cl((1 - M.drain) / .15), cool: cl((1 - M.cdMul) / .5), graze: cl(M.graze2 / 2), thick: M.cutHalf ? 1 : 0, dusk: M.nipBlock ? 1 : 0, sand: M.sandProof ? 1 : 0, tide: cl((M.currentRide - 1) / 1), murk: M.inkSight ? 1 : 0, spine: M.urchinProof ? 1 : 0, updraft: M.geyserSurf ? 1 : 0,
       last: l && now() - l.t < 3000 ? l.id : '', lastK: l ? cl(1 - (now() - l.t) / 3000) : 0 }; },
-    hudHTML, endHTML, objHTML: () => objHTML(0), shrineHTML, shrineBind, affordablePerk, buy, nextPerk,
+    hudHTML, endHTML, bestZone: () => Math.max(1, R().best.zone || 0, S.r.zone || 0), objHTML: () => objHTML(0), shrineHTML, shrineBind, affordablePerk, buy, nextPerk,
     merge(a, b) { if (!b || typeof b !== 'object') return a; if (!a || typeof a !== 'object') return JSON.parse(JSON.stringify(b)); const mx = k => { a[k] = Math.max(a[k] || 0, b[k] || 0); };
       if ((b.n || 0) > (a.n || 0) && Array.isArray(b.obj)) a.obj = JSON.parse(JSON.stringify(b.obj)); else if (b.n === a.n && Array.isArray(b.obj) && Array.isArray(a.obj)) for (const o of a.obj) { const c = b.obj.find(q => q.id === o.id); if (c) { o.p = Math.max(o.p, c.p || 0); o.d = o.d || c.d ? 1 : 0; } }
       for (const k of ['n', 'done', 'sdObj', 'gifts']) mx(k); for (const s of ['perks', 'best', 'avg']) { a[s] = a[s] || {}; for (const k in b[s] || {}) a[s][k] = Math.max(a[s][k] || 0, b[s][k] || 0); } a.seen = Object.assign({}, b.seen, a.seen); Rc = null; return a; },
