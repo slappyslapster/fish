@@ -83,7 +83,7 @@ var MOD = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streak
 const MOD0 = Object.assign({}, MOD);  // the defaults, restored at every run start
 // Riptide (Canyon Rush). rushV(s) is the speed envelope the canyon is built for (road.js calls it at build time); the swimmer's real
 // speed rises in +1 m/s gears at each Opening and never exceeds it. m: metres down the canyon (best reached this run), tier per tierLen m
-var RUSH = { guardCap: 12, rearm: 8, shedMin: 8, shedAllTier: 3, catchGap: .3, looseLock: 1.2, pull: 0, hitT: [], lastCatch: -9, k: .004, capAdd: 12, tierLen: 600, m: 0, tier: 0, best: 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, dir: [0, 1], bestTold: 0 };
+var RUSH = { guardCap: 12, rearm: 12, shedMin: 8, shedAllTier: 2, idleH: 0, idleV: .7, catchGap: .3, looseLock: 1.2, pull: 0, hitT: [], lastCatch: -9, k: .004, capAdd: 12, tierLen: 600, m: 0, tier: 0, best: 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, dir: [0, 1], bestTold: 0 };
 function rushSp() { return Math.min(swim().base + RUSH.gear, rushV(RUSH.m)); }  // the swimmer's speed in gears, never above the envelope
 function rushV(s) { const b = swim().base; return Math.min(b + RUSH.capAdd, b + RUSH.k * Math.max(0, s)); }
 // the seed per mode: Riptide has its own canyon of the day
@@ -1086,7 +1086,7 @@ function step(dt) {
   if (AUTO) { const r = autopilot(); tx = r[0]; ty = r[1]; G.aimY = G.yaw; G.aimP = pitchNow; }
   // idle assist: after 2 s with no input at all, curve gently toward the nearest free fish (or, with a long tail, the next ring) and away from the
   // edge, reusing the autopilot's targeting at low strength. G.idle is zeroed by any key, stick, drag or mouse aim, so input overrides it at once
-  else if (G.idle > 2 && !cur && !mouseDown && glId < 0 && joyId < 0 && (!D.free || D.run)) { const a = Math.min(1, (G.idle - 2) / 1.5) * .55, r = autopilot(12, D.run && !D.rush && G.t - (G.inT == null ? -1e9 : G.inT) > 45), av = D.rush ? 1 : a; tx += (r[0] - tx) * a; ty += (r[1] - ty) * av; G.assist = a; }  // a truly AFK Tide Run gathers fish but never cashes in: the sun sets
+  else if (G.idle > 2 && !cur && !mouseDown && glId < 0 && joyId < 0 && (!D.free || D.run)) { const a = Math.min(1, (G.idle - 2) / 1.5) * .55, r = autopilot(12, D.run && !D.rush && G.t - (G.inT == null ? -1e9 : G.inT) > 45), ah = D.rush ? Math.min(a, RUSH.idleH) : a, av = D.rush ? RUSH.idleV : a; tx += (r[0] - tx) * ah; ty += (r[1] - ty) * av; G.assist = a; }  // a truly AFK Tide Run gathers fish but never cashes in: the sun sets  // Riptide: the line's height strongly (bars), its side weakly: hands-off is not a strategy
   else G.assist = 0;
   { // hands-off only: with no steering input for a moment (no keys, stick, drag or mouse aim) and a level aim, lift gently over rising
     // terrain and rock ahead, so a swimmer left alone never presses into a wall. Any input fades it out quickly; it never fights the player.
