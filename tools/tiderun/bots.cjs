@@ -50,8 +50,9 @@ function buildPage(opt = {}) {
     ['function runOver(cause) { if (G.st !== \'play\') return;', 'function runOver(cause) { if (G.st !== \'play\') return; window.__onEv && window.__onEv(\'runOver\', cause);'],
     ['function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== \'play\') return;', 'function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== \'play\') return; window.__onEv && window.__onEv(\'gift\');'],
     ['function startRun() {', 'function startRun() { window.__onEv && window.__onEv(\'startRun\');'],
+    ['function rushHit(type) { if (!D.rush || !RUN.on || G.st !== \'play\' || RUSH.grace > 0) return false;', 'function rushHit(type) { if (!D.rush || !RUN.on || G.st !== \'play\' || RUSH.grace > 0) return false; window.__onRush && window.__onRush(type, G.n);'],
     ['SFX.ram(); G.stun = .7;', 'window.__onRam && window.__onRam(hdI, lost); SFX.ram(); G.stun = .7;'],
-    ['// Tide Run module UI: runmeta.js\'s stylesheet', 'window.__M = { ROAD, HAZ, RUNMETA, CSYS, PRM, CAVES, JEL, TF, primDist, caveDist, spikeDist, nextTarget, nextRing, topY, hardDist, WF, WS, SCH, RINGS, CUR, ST, LIGHT, MNT, CELLS, RUN, get SHIPB() { return SHIPB; }, get RUSH() { return typeof RUSH !== "undefined" ? RUSH : null; }, get rushV() { return typeof rushV === "function" ? rushV : null; }, K, get nL() { return nL; }, get nW() { return nW; } };\n// Tide Run module UI: runmeta.js\'s stylesheet'],
+    ['// Tide Run module UI: runmeta.js\'s stylesheet', 'window.__M = { ROAD, HAZ, RUNMETA, CSYS, PRM, CAVES, JEL, TF, primDist, caveDist, spikeDist, nextTarget, nextRing, topY, hardDist, WF, WS, SCH, RINGS, CUR, ST, LIGHT, MNT, CELLS, RUN, get SHIPB() { return SHIPB; }, get RUSH() { return typeof RUSH !== "undefined" ? RUSH : null; }, get rushV() { return typeof rushV === "function" ? rushV : null; }, get rushOver() { return typeof rushOver === "function" ? rushOver : null; }, K, get nL() { return nL; }, get nW() { return nW; } };\n// Tide Run module UI: runmeta.js\'s stylesheet'],
   ];
   const miss = []; for (const [a, b] of P) { const n = html.split(a).length - 1; if (n !== 1) { if (opt.lenient) { miss.push(a); continue; } throw new Error(`patch anchor found ${n}× (want 1): ${a}`); } html = html.replace(a, () => b); }
   if (miss.length) console.log('note: hook anchors not found in this build (those events are not logged): ' + miss.map(a => JSON.stringify(a.slice(0, 40))).join(', '));
@@ -262,7 +263,7 @@ function pageLib(cfg) {
       try { H.botTick(1 / 30); window.__GAME.frame(1 / 30, cam); window.__GAME.uni(UF); observe(); } catch (e) { const s = String(e && e.stack || e).slice(0, 500); (H.ferr = H.ferr || []).push(s); if (H.R) H.R.err.push(s); if (H.ferr.length > 20) break; }
       const R = H.R; if (R && !R.done && D.G.st === 'play' && D.G.t > cfg.maxrun) { D.runOver('cap'); } }
     const g = D.G, R = H.R; return { st: g.st, runs: H.runs.length, done: H.runs.length >= cfg.runs && R && R.done, t: g.t, light: D.RUN.light, zone: D.RUN.zone, n: g.n, ferr: (H.ferr || []).length, label: B.label }; };
-  H.start = () => Dx().startDive(Dx().DIVES.findIndex(d => d.run));
+  H.start = () => Dx().startDive(Dx().DIVES.findIndex(d => d.run && !d.rush));
 }
 
 // ------------------------------------------------------------------ play one bot
