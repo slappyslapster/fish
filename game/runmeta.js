@@ -2,10 +2,10 @@
 // Persistent: META.run = { v, n: runs started, obj: [{ id, g: goal, p: progress, rw: Sand Dollars, d: done (replaced next run), a: runs active, st: runs without progress, lp }] (an objective idle for 3 runs, or a one-run one active for 6, is swapped for a fresh one), perks: { light, gift, reroll, wind, ring }, seen: { hazard: 1 }, best: { per-run bests }, avg: { running average of each per-run stat }, done, sdObj, gifts }
 // Cloud merge (metaCloud): RUNMETA.merge(m.run, c.run) — n/done/sdObj/gifts max, perks per key max, seen union, best/avg per key max; obj: the side with more runs wins, same run count merges per id (max p, done if either).
 // Gift flow: a gift is EARNED at a cash-in (every 3rd in zone 1, 4th in zone 2, then every 5th; run 1 also earns one after 40 s of play); wantOffer()/pending() report it and ls.js calls offer(done) when the next rest beat starts.
-// Hazard counters for hazards.js: nipBlock = wrasse charges (int, use one per blocked nip), currentRide = push multiplier when swimming WITH a current (1..2), inkSight = 1: fish stay visible in the murk and it dims the light half as fast,
+// Hazard counters for hazards.js: nipBlock = 1: Dusk Lantern, inside the Dusk Front the light drains ×1 instead of ×2, sandProof = 1: sandfalls scatter no fish (new key), currentRide = push multiplier when swimming WITH a current (1..2), inkSight = 1: fish stay visible in the murk and it dims the light half as fast,
 //   urchinProof = 1: urchins graze, never take fish, geyserSurf = 1: a vent pulse lifts you without shaking fish loose. Extra MOD keys (optional, contract additions): windTail (second wind needs a tail of this many, 5 or 3), restLight (light multiplier for rest-beat rings).
 var RUNMETA = (() => {
-  const MOD0 = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0, windTail: 5, restLight: 1 };
+  const MOD0 = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0, sandProof: 0, windTail: 5, restLight: 1 };
   const SV = d => `<svg class=ic viewBox="0 0 24 24" aria-hidden=true>${d}</svg>`;
   const RI = { flame: SV('<path d="M12 2.5c1 3.5 5.5 5.6 5.5 11a5.5 5.5 0 0 1-11 0c0-2.6 1.4-4.2 2.6-5.4.2 1.8.9 3 2.1 3.6-.6-3.4.3-6.4.8-9.2z" fill="currentColor"/>'),
     magnet: SV('<path d="M5 3.5h4.5v8a2.5 2.5 0 0 0 5 0v-8H19v8a7 7 0 0 1-14 0z" fill="currentColor"/><path d="M5 7.5h4.5M14.5 7.5H19" stroke="#08303f" stroke-width=1.6 />'),
@@ -16,28 +16,32 @@ var RUNMETA = (() => {
   const f1 = v => String(+v.toFixed(1)), pct = v => Math.round(v * 100) + '%', per = () => typeof swim === 'function' ? swim().per : .25, swi = () => typeof SWI === 'number' ? SWI : 0, now = () => Date.now();
   const RAR = [{ n: 'Common', c: '#5ce8ff', w: 62 }, { n: 'Rare', c: '#c99bff', w: 30 }, { n: 'Radiant', c: '#ffcf4a', w: 8 }];
   const KIND = { light: 'Light', tail: 'Tail', ring: 'Ring', swim: 'Swim', guard: 'Guard' };
-  // gifts: r rarity, k kind, cap max stacks per run, sw only for that swimmer, hz only once that hazard has been met; a(M) applies one stack; d(M) is the effect line for the NEXT stack, in felt terms with real numbers
+  // gifts: r rarity, k kind, cap max stacks per run, sw only for that swimmer, hz only once that hazard has been met; m = [[MOD key, delta per stack], …], all ADDITIVE ('RUN.light' = seconds added at once);
+  // d(M) is the effect line for the NEXT stack, in felt terms. Hard caps on the totals (CAPS) hold whatever is picked: light per cash-in ≤ ×1.2, drain ≥ ×0.85, speed per fish ≤ ×1.15 (cave envelope)
+  const CAPS = { lightPerCash: [1, 1.2], drain: [.85, 1], perFish: [1, 1.15], cdMul: [.5, 1], catchR: [1, 2], ringMag: [1, 2.6], ringRad: [1, 1.85], looseWin: [1, 2.6], streakCap: [4, 6], graze2: [0, 2], currentRide: [1, 2] };
   const GIFTS = [
-    { id: 'net', n: 'Wide Net', r: 0, k: 'tail', ic: 'fish', cap: 2, a: M => { M.catchR += .35; }, d: M => `Catch fish from 35% farther: your glow ring widens ${f1(3.3 * M.catchR)} → ${f1(3.3 * (M.catchR + .35))} m` },
-    { id: 'lantern', n: 'Lantern Heart', r: 0, k: 'light', ic: 'bulb', cap: 3, a: M => { M.lightPerCash += .35; }, d: M => `Every cash-in pours in 35% more light (×${f1(M.lightPerCash)} → ×${f1(M.lightPerCash + .35)})` },
-    { id: 'ember', n: 'Slow Ember', r: 1, k: 'light', ic: 'flame', cap: 2, a: M => { M.drain *= .75; }, d: M => `The dark creeps in 25% slower: your light lasts ${pct(1 / (M.drain * .75))} as long` },
-    { id: 'sun', n: 'Sun Pearl', r: 1, k: 'light', ic: 'pearl', cap: 3, a: () => { if (typeof RUN === 'object' && RUN) RUN.light = Math.min(RUN.lightMax || 1e9, RUN.light + 20); }, d: () => '+20 s of light, right now: the gauge jumps up' },
-    { id: 'magnet', n: 'Ring Magnet', r: 0, k: 'ring', ic: 'magnet', cap: 2, a: M => { M.ringMag += .6; }, d: M => `Rings tug you in 60% harder: line up from farther out (×${f1(M.ringMag)} → ×${f1(M.ringMag + .6)})` },
-    { id: 'wide', n: 'Wide Rings', r: 0, k: 'ring', ic: 'ring', cap: 2, a: M => { M.ringRad += .3; }, d: M => `New rings open 30% wider (×${f1(M.ringRad)} → ×${f1(M.ringRad + .3)})` },
-    { id: 'streak', n: 'Hot Streak', r: 1, k: 'ring', ic: 'star', cap: 1, a: M => { M.streakCap += 2; }, d: M => `Clean streaks climb to ×${f1(1 + .5 * (M.streakCap + 2))} instead of ×${f1(1 + .5 * M.streakCap)}` },
-    { id: 'bloom', n: 'Ring Bloom', r: 2, k: 'ring', ic: 'ring', cap: 1, a: M => { M.ringMag += .4; M.ringRad += .25; }, d: () => 'Rings open 25% wider AND tug you in 40% harder' },
-    { id: 'graze', n: 'Rock Kisser', r: 1, k: 'tail', ic: 'wave', cap: 2, a: M => { M.graze2 += 1; }, d: M => `Every graze hands you ${2 + M.graze2} fish instead of ${1 + M.graze2}` },
-    { id: 'thick', n: 'Thick Tail', r: 2, k: 'tail', ic: 'scissors', cap: 1, a: M => { M.cutHalf = 1; }, d: () => 'A cut shakes loose only half the fish behind it' },
-    { id: 'scatter', n: 'Slow Scatter', r: 0, k: 'tail', ic: 'fish', cap: 2, a: M => { M.looseWin += .6; }, d: M => `Loose fish linger and blink for ${f1(2.5 * (M.looseWin + .6))} s instead of ${f1(2.5 * M.looseWin)} s: sweep them back` },
-    { id: 'swift', n: 'Swift Current', r: 0, k: 'swim', ic: 'bolt', cap: 2, a: M => { M.perFish += .3; }, d: M => `Each fish adds 30% more speed: a 20-fish tail swims ${f1(20 * per() * .3)} m/s faster` },
-    { id: 'comet', n: 'Comet Tail', r: 2, k: 'swim', ic: 'star', cap: 1, a: M => { M.catchR += .25; M.perFish += .25; }, d: () => 'Catch fish from 25% farther AND each fish adds 25% more speed' },
-    { id: 'shell', n: 'Quick Shell', r: 1, k: 'swim', ic: 'shell', cap: 2, sw: 1, a: M => { M.cdMul *= .7; }, d: M => `Your shell recharges in ${f1(25 * M.cdMul * .7)} s instead of ${f1(25 * M.cdMul)} s` },
-    { id: 'fins', n: 'Quick Fins', r: 1, k: 'swim', ic: 'bolt', cap: 2, sw: 2, a: M => { M.cdMul *= .7; }, d: M => `DASH recharges in ${f1(5 * M.cdMul * .7)} s instead of ${f1(5 * M.cdMul)} s` },
-    { id: 'ward', n: 'Wrasse Ward', r: 1, k: 'guard', ic: 'shell', cap: 2, hz: 'nipper', a: M => { M.nipBlock += 1; }, d: M => `A cleaner wrasse rides along and chases off ${M.nipBlock ? 'one more' : 'the next'} nipper bite (${M.nipBlock + 1} in all)` },
-    { id: 'rider', n: 'Tide Rider', r: 0, k: 'guard', ic: 'wave', cap: 2, hz: 'current', a: M => { M.currentRide += .5; }, d: M => `Currents carry you ${pct(M.currentRide - .5)} faster when you swim with them` },
-    { id: 'murk', n: 'Murk Lantern', r: 1, k: 'guard', ic: 'eye', cap: 1, hz: 'ink', a: M => { M.inkSight = 1; }, d: () => 'Your glow lights the murk: fish inside stay visible, and it dims you half as fast' },
-    { id: 'spine', n: 'Spine Skimmer', r: 1, k: 'guard', ic: 'shell', cap: 1, hz: 'urchin', a: M => { M.urchinProof = 1; }, d: () => 'Urchin spines slide off: urchins graze you for a free fish instead of taking any' },
-    { id: 'updraft', n: 'Updraft Rider', r: 0, k: 'guard', ic: 'up', cap: 1, hz: 'geyser', a: M => { M.geyserSurf = 1; }, d: () => 'Vent pulses lift you high without shaking a single fish loose' }];
+    { id: 'net', n: 'Wide Net', r: 0, k: 'tail', ic: 'fish', cap: 2, m: [['catchR', .35]], d: M => `Catch fish from 35% farther: your glow ring widens ${f1(3.3 * M.catchR)} → ${f1(3.3 * (M.catchR + .35))} m` },
+    { id: 'lantern', n: 'Lantern Heart', r: 0, k: 'light', ic: 'bulb', cap: 2, m: [['lightPerCash', .1]], d: M => `Every cash-in lifts your sun 10% higher (×${f1(M.lightPerCash)} → ×${f1(M.lightPerCash + .1)} light)` },
+    { id: 'ember', n: 'Slow Ember', r: 1, k: 'light', ic: 'flame', cap: 2, m: [['drain', -.075]], d: M => `Your sun sinks more slowly: the dark creeps in at ×${+(M.drain - .075).toFixed(3)} instead of ×${+M.drain.toFixed(3)}` },
+    { id: 'sun', n: 'Sun Pearl', r: 1, k: 'light', ic: 'pearl', cap: 2, m: [['RUN.light', 15]], d: () => '+15 s of light, right now: your sun jumps up' },
+    { id: 'magnet', n: 'Ring Magnet', r: 0, k: 'ring', ic: 'magnet', cap: 2, m: [['ringMag', .6]], d: M => `Rings tug you in 60% harder: line up from farther out (×${f1(M.ringMag)} → ×${f1(M.ringMag + .6)})` },
+    { id: 'wide', n: 'Wide Rings', r: 0, k: 'ring', ic: 'ring', cap: 2, m: [['ringRad', .3]], d: M => `New rings open 30% wider (×${f1(M.ringRad)} → ×${f1(M.ringRad + .3)})` },
+    { id: 'streak', n: 'Hot Streak', r: 1, k: 'ring', ic: 'star', cap: 1, m: [['streakCap', 2]], d: M => `Clean streaks climb to ×${f1(1 + .5 * (M.streakCap + 2))} instead of ×${f1(1 + .5 * M.streakCap)}` },
+    { id: 'bloom', n: 'Ring Bloom', r: 2, k: 'ring', ic: 'ring', cap: 1, m: [['ringMag', .4], ['ringRad', .25]], d: () => 'Rings open 25% wider AND tug you in 40% harder' },
+    { id: 'graze', n: 'Rock Kisser', r: 1, k: 'tail', ic: 'wave', cap: 2, m: [['graze2', 1]], d: M => `Every graze hands you ${2 + M.graze2} fish instead of ${1 + M.graze2}` },
+    { id: 'thick', n: 'Thick Tail', r: 2, k: 'tail', ic: 'scissors', cap: 1, m: [['cutHalf', 1]], d: () => 'A cut shakes loose only half the fish behind it' },
+    { id: 'scatter', n: 'Slow Scatter', r: 0, k: 'tail', ic: 'fish', cap: 2, m: [['looseWin', .6]], d: M => `Loose fish linger and blink for ${f1(2.5 * (M.looseWin + .6))} s instead of ${f1(2.5 * M.looseWin)} s: sweep them back` },
+    { id: 'comet', n: 'Comet Tail', r: 2, k: 'tail', ic: 'star', cap: 1, m: [['catchR', .25], ['looseWin', .4]], d: () => 'Catch fish from 25% farther AND loose fish blink 1 s longer' },
+    { id: 'shell', n: 'Quick Shell', r: 1, k: 'swim', ic: 'shell', cap: 2, sw: 1, m: [['cdMul', -.25]], d: M => `Your shell recharges in ${f1(25 * (M.cdMul - .25))} s instead of ${f1(25 * M.cdMul)} s` },
+    { id: 'fins', n: 'Quick Fins', r: 1, k: 'swim', ic: 'bolt', cap: 2, sw: 2, m: [['cdMul', -.25]], d: M => `DASH recharges in ${f1(5 * (M.cdMul - .25))} s instead of ${f1(5 * M.cdMul)} s` },
+    { id: 'dusk', n: 'Dusk Lantern', r: 1, k: 'guard', ic: 'bulb', cap: 1, hz: 'dusk', m: [['nipBlock', 1]], d: () => 'Your lantern holds back the Dusk Front: inside it your sun sinks no faster than in open water' },
+    { id: 'rider', n: 'Tide Rider', r: 0, k: 'guard', ic: 'wave', cap: 2, hz: 'current', m: [['currentRide', .5]], d: M => `Currents carry you ${pct(M.currentRide - .5)} faster when you swim with them` },
+    { id: 'murk', n: 'Murk Lantern', r: 1, k: 'guard', ic: 'eye', cap: 1, hz: 'ink', m: [['inkSight', 1]], d: () => 'Your glow lights the murk: fish inside stay visible, and it dims you half as fast' },
+    { id: 'spine', n: 'Spine Skimmer', r: 1, k: 'guard', ic: 'shell', cap: 1, hz: 'urchin', m: [['urchinProof', 1]], d: () => 'Urchin spines slide off: urchins graze you for a free fish instead of taking any' },
+    { id: 'updraft', n: 'Updraft Rider', r: 0, k: 'guard', ic: 'up', cap: 1, hz: 'geyser', m: [['geyserSurf', 1]], d: () => 'Vent pulses lift you high without shaking a single fish loose' },
+    { id: 'sand', n: 'Sand Skimmer', r: 0, k: 'guard', ic: 'wave', cap: 1, hz: 'sand', m: [['sandProof', 1]], d: () => 'Sandfall curtains slide off your back: they shake no fish loose' }];
+  for (const g of GIFTS) g.a = M => { for (const [k, v] of g.m) { if (k === 'RUN.light') { if (typeof RUN === 'object' && RUN) RUN.light = Math.min(RUN.lightMax || 1e9, RUN.light + v); continue; } M[k] = (M[k] || 0) + v; const c = CAPS[k]; if (c) M[k] = Math.max(c[0], Math.min(c[1], +M[k].toFixed(4))); } };
+  const GTAB = GIFTS.map(g => ({ id: g.id, name: g.n, key: g.m[0][0], delta: g.m[0][1], also: g.m.slice(1), cap: g.cap, rarity: ['common', 'rare', 'radiant'][g.r], w: [62, 30, 8][g.r], sw: g.sw || 0, hz: g.hz || '' }));
   const GD = {}; for (const g of GIFTS) GD[g.id] = g;
   // objectives: m 's' = summed over runs (starts with a 10–20% head start), 'r' = one run: the goal sits ~15% above your usual run (avg) and the bar starts at your usual run; g base goal; rw Sand Dollars; # in t = the goal
   const OBJS = [
@@ -46,7 +50,7 @@ var RUNMETA = (() => {
     { id: 'gift', k: 'gift', m: 's', g: 4, rw: 30, t: 'Take # Tide Gifts', ic: 'gift' }, { id: 'km', k: 'm', m: 's', g: 2500, rw: 35, t: 'Swim # in all', ic: 'map', u: 'm' },
     { id: 'wind', k: 'second', m: 's', g: 3, rw: 35, t: 'Catch # second winds', ic: 'bulb' },
     { id: 'hzj', k: 'h_jelly', m: 's', g: 4, rw: 40, t: 'Slip through # jelly blooms', ic: 'wave', hz: 'jelly' }, { id: 'hzc', k: 'h_current', m: 's', g: 4, rw: 35, t: 'Ride out # rip currents', ic: 'wave', hz: 'current' },
-    { id: 'hzg', k: 'h_geyser', m: 's', g: 5, rw: 35, t: 'Pass # vent geysers', ic: 'up', hz: 'geyser' }, { id: 'hzn', k: 'h_nipper', m: 's', g: 3, rw: 45, t: 'Shake off # tail-nippers', ic: 'shell', hz: 'nipper' },
+    { id: 'hzg', k: 'h_geyser', m: 's', g: 5, rw: 35, t: 'Pass # vent geysers', ic: 'up', hz: 'geyser' }, { id: 'hzn', k: 'h_dusk', m: 's', g: 3, rw: 45, t: 'Outswim # Dusk Fronts', ic: 'bulb', hz: 'dusk' }, { id: 'hzs', k: 'h_sand', m: 's', g: 4, rw: 35, t: 'Slip through # sandfalls', ic: 'wave', hz: 'sand' },
     { id: 'hzi', k: 'h_ink', m: 's', g: 4, rw: 35, t: 'Cross # murk clouds', ic: 'eye', hz: 'ink' }, { id: 'hzu', k: 'h_urchin', m: 's', g: 5, rw: 35, t: 'Skim past # urchin beds', ic: 'shell', hz: 'urchin' },
     { id: 'tail', k: 'tail', m: 'r', g: 15, rw: 40, t: 'Cash in a #-fish tail', ic: 'fish' }, { id: 'zone', k: 'zone', m: 'r', g: 2, rw: 40, t: 'Reach zone #', ic: 'map' },
     { id: 'score', k: 'score', m: 'r', g: 2000, rw: 40, t: 'Score # in one run', ic: 'trophy' }, { id: 'dist', k: 'm', m: 'r', g: 800, rw: 35, t: 'Swim # in one run', ic: 'map', u: 'm' },
@@ -72,7 +76,7 @@ var RUNMETA = (() => {
   const fresh = () => ({ on: 0, open: 0, busy: 0, first: 0, freeGot: 0, offers: 0, earned: 0, cashSince: 0, ev: 0, lastCash: -9, sk: 0, stk: {}, kinds: {}, hz: {}, cur: [], rr: 0, left: 0, auto: 1, iv: 0, t0: 0, done: null, last: null,
     r: { fish: 0, cash: 0, graze: 0, gold: 0, gift: 0, m: 0, second: 0, tail: 0, zone: 1, score: 0, streak: 0, t: 0, kind: 0 }, p0: [], f0: [], comp: [], sd: 0, fl: 0, flo: null, hk: '', hh: '' });
   let S = fresh();
-  const hzn = t => { t = String(t || '').toLowerCase(); return /jel|bloom/.test(t) ? 'jelly' : /curr|rip/.test(t) ? 'current' : /ink|murk/.test(t) ? 'ink' : /urch|spine/.test(t) ? 'urchin' : /nip|shadow/.test(t) ? 'nipper' : /gey|vent|updraft/.test(t) ? 'geyser' : /rock|bould/.test(t) ? 'rock' : t; };
+  const hzn = t => { t = String(t || '').toLowerCase(); return /jel|bloom/.test(t) ? 'jelly' : /curr|rip/.test(t) ? 'current' : /ink|murk/.test(t) ? 'ink' : /urch|spine/.test(t) ? 'urchin' : /dusk|front|nip|shadow/.test(t) ? 'dusk' : /sand/.test(t) ? 'sand' : /gey|vent|updraft/.test(t) ? 'geyser' : /rock|bould/.test(t) ? 'rock' : t; };
   // ---- gifts
   function pool() { const r = R(); return GIFTS.filter(g => (S.stk[g.id] || 0) < g.cap && (!g.sw || g.sw === swi()) && (!g.hz || (r.seen[g.hz] && hasHaz()))); }
   function drawG(excl) { const z = zone(), L = pool(), out = [], take = (A, n) => { A = A.slice(); while (out.length < n && A.length) { let tw = 0; const w = A.map(g => { const x = RAR[g.r].w * (g.r === 2 ? 1 + .4 * (z - 1) : 1) * (g.hz && S.hz[g.hz] ? 2 : 1); tw += x; return x; }); let q = Math.random() * tw, i = 0; while (i < A.length - 1 && (q -= w[i]) > 0) i++; out.push(A[i]); A.splice(i, 1); } };
@@ -163,14 +167,14 @@ var RUNMETA = (() => {
     wantOffer() { firstGift(); return S.on && !S.open && S.earned > 0 && pool().length > 0; },
     pending() { firstGift(); return S.on ? S.earned : 0; },
     offer(done) { if (S.open) return; if (S.earned > 0) S.earned--; S.offers++; const L = drawG([]); if (!L.length || typeof document !== 'object') { if (done) done(); return; } open(L, done); },
-    visual() { const M = MODr(), l = S.last; return { catchGlow: cl((M.catchR - 1) / .95), ringPull: cl((M.ringMag - 1) / 1.6), ringSize: cl((M.ringRad - 1) / .85), speed: cl((M.perFish - 1) / .85), loose: cl((M.looseWin - 1) / 1.2), streak: cl((M.streakCap - 4) / 2),
-      lightFlow: cl((M.lightPerCash - 1) / 1.05), ember: cl((1 - M.drain) / .44), cool: cl((1 - M.cdMul) / .51), graze: cl(M.graze2 / 2), thick: M.cutHalf ? 1 : 0, ward: cl(M.nipBlock / 2), tide: cl((M.currentRide - 1) / 1), murk: M.inkSight ? 1 : 0, spine: M.urchinProof ? 1 : 0, updraft: M.geyserSurf ? 1 : 0,
+    visual() { const M = MODr(), l = S.last; return { catchGlow: cl((M.catchR - 1) / .95), ringPull: cl((M.ringMag - 1) / 1.6), ringSize: cl((M.ringRad - 1) / .85), speed: cl((M.perFish - 1) / .15), loose: cl((M.looseWin - 1) / 1.6), streak: cl((M.streakCap - 4) / 2),
+      lightFlow: cl((M.lightPerCash - 1) / .2), ember: cl((1 - M.drain) / .15), cool: cl((1 - M.cdMul) / .5), graze: cl(M.graze2 / 2), thick: M.cutHalf ? 1 : 0, dusk: M.nipBlock ? 1 : 0, sand: M.sandProof ? 1 : 0, tide: cl((M.currentRide - 1) / 1), murk: M.inkSight ? 1 : 0, spine: M.urchinProof ? 1 : 0, updraft: M.geyserSurf ? 1 : 0,
       last: l && now() - l.t < 3000 ? l.id : '', lastK: l ? cl(1 - (now() - l.t) / 3000) : 0 }; },
     hudHTML, endHTML, objHTML: () => objHTML(0), shrineHTML, shrineBind, affordablePerk, buy, nextPerk,
     merge(a, b) { if (!b || typeof b !== 'object') return a; if (!a || typeof a !== 'object') return JSON.parse(JSON.stringify(b)); const mx = k => { a[k] = Math.max(a[k] || 0, b[k] || 0); };
       if ((b.n || 0) > (a.n || 0) && Array.isArray(b.obj)) a.obj = JSON.parse(JSON.stringify(b.obj)); else if (b.n === a.n && Array.isArray(b.obj) && Array.isArray(a.obj)) for (const o of a.obj) { const c = b.obj.find(q => q.id === o.id); if (c) { o.p = Math.max(o.p, c.p || 0); o.d = o.d || c.d ? 1 : 0; } }
       for (const k of ['n', 'done', 'sdObj', 'gifts']) mx(k); for (const s of ['perks', 'best', 'avg']) { a[s] = a[s] || {}; for (const k in b[s] || {}) a[s][k] = Math.max(a[s][k] || 0, b[s][k] || 0); } a.seen = Object.assign({}, b.seen, a.seen); Rc = null; return a; },
-    gifts: GIFTS, objs: OBJS, perks: PERKS, MOD0, _S: () => S, _R: R, _draw: drawG, _take: id => take(GD[id]), _pool: pool, _render: render,
+    GIFTS: GTAB, CAPS, gifts: GIFTS, objs: OBJS, perks: PERKS, MOD0, _S: () => S, _R: R, _draw: drawG, _take: id => take(GD[id]), _pool: pool, _render: render,
     css: `#rmg{position:absolute;inset:0;z-index:7;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;background:radial-gradient(ellipse at 50% 55%,#02202c99,#010c12dd);animation:rmF .2s ease-out}
 .rmgw{display:flex;flex-direction:column;align-items:center;gap:14px;max-width:100%;max-height:100%}
 #rmg .rmgw h3{margin:0;text-transform:none;opacity:1;display:flex;align-items:center;gap:10px;font:400 32px/1 Lil,system-ui;letter-spacing:.06em;color:var(--gold);text-shadow:0 3px 0 #5a2a00,0 0 18px #ffb43a88}#rmg .rmgw h3 .ic{width:30px;height:30px;filter:drop-shadow(0 0 8px #ffb43a)}#rmg .rmgw h3 small{font:800 14px Nun,system-ui;color:var(--mut);letter-spacing:.02em;text-shadow:none}

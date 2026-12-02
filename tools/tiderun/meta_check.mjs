@@ -4,7 +4,7 @@ import fs from 'fs'; import vm from 'vm'; import { fileURLToPath } from 'url';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), SRC = fs.readFileSync(ROOT + '/game/runmeta.js', 'utf8');
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 function seeded(s) { return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
-const MOD_DEF = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0 };
+const MOD_DEF = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0, sandProof: 0 };
 function world(seed = 1) {
   let clock = 0; const timers = []; let tid = 0, saves = 0; const listeners = [], byId = {};
   const el = tag => { const e = { tag, id: '', children: [], style: { setProperty() {} }, dataset: {}, _cls: new Set(), innerHTML: '', isConnected: true,
@@ -52,15 +52,17 @@ ok(RM.endHTML() === '' && RM.hudHTML() === '' && !RM.wantOffer(), 'inert before 
   R.offer(() => done++); W.advance(300); W.key('ShiftLeft'); W.advance(30000); ok(R._S().open && done === 2, 'any key cancels the auto-pick (still open after 30 s)'); W.key('Digit3'); W.advance(600); ok(done === 3 && ctx.G.st === 'play', 'then a manual pick closes it'); }
 // ---- 3. no duplicates, swimmer and hazard filters, stack caps and MOD bounds
 { let dup = 0, swBad = 0, hzBad = 0, capBad = 0, n = 0; const W = world(11), { ctx } = W, R = ctx.RUNMETA;
-  for (let run = 0; run < 300; run++) { ctx.SWI = run % 3; W.startRun(); if (run === 150) { R.onEvent('haz', 'ink'); R.onEvent('haz', 'nipper'); R.onEvent('hazSeen', 'rip current'); }
+  for (let run = 0; run < 300; run++) { ctx.SWI = run % 3; W.startRun(); if (run === 150) { R.onEvent('haz', 'ink'); R.onEvent('haz', 'dusk front'); R.onEvent('hazSeen', 'sandfall'); R.onEvent('hazSeen', 'rip current'); }
     for (let k = 0; k < 40; k++) { const L = R._draw([]); if (!L.length) break; n++; if (new Set(L.map(g => g.id)).size !== L.length) dup++;
       for (const g of L) { if (g.sw && g.sw !== ctx.SWI) swBad++; if (g.hz && run < 150) hzBad++; } R._take(L[(Math.random() * L.length) | 0].id); }
     const S = R._S(); for (const g of R.gifts) if ((S.stk[g.id] || 0) > g.cap) capBad++;
-    const M = ctx.MOD, B = { catchR: [1, 2], lightPerCash: [1, 2.1], drain: [.5, 1], ringMag: [1, 2.7], ringRad: [1, 1.9], streakCap: [4, 6], graze2: [0, 2], cutHalf: [0, 1], looseWin: [1, 2.2], perFish: [1, 1.9], cdMul: [.48, 1], keyRate: [1, 1], nipBlock: [0, 2], currentRide: [1, 2], inkSight: [0, 1], urchinProof: [0, 1], geyserSurf: [0, 1] };
+    const M = ctx.MOD, B = { catchR: [1, 2], lightPerCash: [1, 1.2], drain: [.85, 1], ringMag: [1, 2.6], ringRad: [1, 1.85], streakCap: [4, 6], graze2: [0, 2], cutHalf: [0, 1], looseWin: [1, 2.6], perFish: [1, 1.15], cdMul: [.5, 1], keyRate: [1, 1], nipBlock: [0, 1], currentRide: [1, 2], inkSight: [0, 1], urchinProof: [0, 1], geyserSurf: [0, 1], sandProof: [0, 1] };
     for (const k in B) if (!(M[k] >= B[k][0] - 1e-9 && M[k] <= B[k][1] + 1e-9)) { capBad++; if (run < 3) console.log('  bound', k, M[k]); } }
-  ok(!dup, `no offer shows the same gift twice (${n} offers)`); ok(!swBad, 'swimmer gifts only for their swimmer'); ok(!hzBad, 'hazard gifts only after that hazard was met'); ok(!capBad, 'stack caps hold and every MOD knob stays in its sane range after pool exhaustion (300 runs)');
-  W.startRun(); ok(Object.keys(MOD_DEF).every(k => ctx.MOD[k] === MOD_DEF[k]) && ctx.MOD.windTail === 5 && ctx.MOD.restLight === 1, 'reset() restores MOD to the contract defaults');
-  const weak = R.gifts.filter(g => /\+10%|\b10% /.test(g.d(ctx.MOD))); ok(!weak.length, 'no weak "+10%" gift lines'); }
+  ok(!dup, `no offer shows the same gift twice (${n} offers)`); ok(!swBad, 'swimmer gifts only for their swimmer'); ok(!hzBad, 'hazard gifts only after that hazard was met'); ok(!capBad, 'stack caps hold; every MOD knob stays in range after pool exhaustion (300 runs): lightPerCash ≤ 1.2, drain ≥ 0.85, perFish ≤ 1.15');
+  W.startRun(); ok(Object.keys(MOD_DEF).every(k => ctx.MOD[k] === MOD_DEF[k]) && ctx.MOD.sandProof === 0 && ctx.MOD.windTail === 5 && ctx.MOD.restLight === 1, 'reset() restores MOD to the contract defaults');
+  const weak = R.gifts.filter(g => g.k !== 'light' && /\+10%|\b10% /.test(g.d(ctx.MOD))); ok(!weak.length, 'no weak "+10%" lines outside the capped light gifts');
+  const T = R.GIFTS; ok(Array.isArray(T) && T.length === R.gifts.length && T.every(g => g.id && g.key && typeof g.delta === 'number' && g.cap >= 1 && /common|rare|radiant/.test(g.rarity)), `RUNMETA.GIFTS data table (${T.length} rows: id, key, delta, cap, rarity)`);
+  const big = { lightPerCash: 0, drain: 0, perFish: 0 }; for (const g of T) for (const [k, d] of [[g.key, g.delta], ...g.also]) if (k in big) big[k] += d * g.cap; ok(big.lightPerCash <= .2 + 1e-9 && big.drain >= -.15 - 1e-9 && big.perFish <= .15 + 1e-9, 'even taking every light/speed gift to its cap stays inside the caps: ' + JSON.stringify(big)); }
 // ---- 4. objectives: endowed progress, carry-over, completion pays and is replaced, best-run scaling
 { const W = world(21), { ctx } = W, R = ctx.RUNMETA; W.startRun(); const r = ctx.META.run, D = Object.fromEntries(R.objs.map(o => [o.id, o]));
   ok(r.obj.length === 3 && r.obj.every(o => D[o.id].m === 's' && !D[o.id].hz && o.p >= 1 && o.p < o.g && o.p / o.g <= .34), 'first run: 3 summed objectives, each with a head start: ' + r.obj.map(o => `${o.id} ${o.p}/${o.g}`).join(', '));
@@ -97,7 +99,7 @@ ok(RM.endHTML() === '' && RM.hudHTML() === '' && !RM.wantOffer(), 'inert before 
   for (const [name, p] of PROF) { const W = world(55), { ctx } = W, R = ctx.RUNMETA; let tot = 0, obj = 0, sdObjs = 0, first = 0, buys = 0, cart = [...SHOP, ...SHR].sort((a, b) => a - b), wallet = 0; const N = 30, jit = seeded(9);
     for (let run = 1; run <= N; run++) { W.startRun(); const sd0 = ctx.META.sd, j = .75 + .5 * jit(), sc = Math.round(p.score * j);
       for (let i = 0; i < Math.round(p.cash * j); i++) { const n = Math.max(1, Math.round(p.tail * (0.6 + 0.8 * jit()))); for (let f = 0; f < n; f++) R.onEvent('fish'); R.onEvent('cash', n); if (i < p.gold) R.onEvent('cashGold', n); if (R.wantOffer()) { R.offer(() => {}); W.advance(11000); } }
-      for (let i = 0; i < Math.round(p.graze * j); i++) R.onEvent('graze'); for (let z = 2; z <= p.zone; z++) { ctx.RUN.zone = z; R.onEvent('zone', z); } for (let h = 0; h < p.haz; h++) R.onEvent('haz', ['jelly', 'current', 'ink', 'urchin', 'nipper', 'geyser'][h % 6]);
+      for (let i = 0; i < Math.round(p.graze * j); i++) R.onEvent('graze'); for (let z = 2; z <= p.zone; z++) { ctx.RUN.zone = z; R.onEvent('zone', z); } for (let h = 0; h < p.haz; h++) R.onEvent('haz', ['jelly', 'current', 'ink', 'urchin', 'dusk', 'geyser', 'sand'][h % 7]);
       ctx.RUN.dist = p.dist * j; ctx.RUN.t = p.t * j; ctx.G.score = sc; if (run % 4 === 0) R.onEvent('second'); R.onEvent('light0'); R.endHTML();
       const got = ctx.META.sd - sd0, runSD = Math.floor(sc / 100); sdObjs += got; tot += got + runSD; obj += R._S().comp.length; wallet += got + runSD; while (cart.length && wallet >= cart[0]) { wallet -= cart.shift(); buys++; if (!first) first = run; } }
     const per = tot / N; rows.push([name, per]); console.log(`${name.padEnd(9)} ${per.toFixed(0).padStart(5)} (${(per - sdObjs / N).toFixed(0)} + ${(sdObjs / N).toFixed(0)})`.padEnd(40) + `${(obj / N).toFixed(2).padStart(6)}        ${(66 / per).toFixed(1).padStart(5)}                          ${(233 / per).toFixed(1).padStart(5)}                            ${String(first).padStart(3)}                  ${(N / Math.max(1, buys)).toFixed(1)}`); }
