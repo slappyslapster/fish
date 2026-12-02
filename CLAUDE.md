@@ -28,6 +28,22 @@ cp dist/stream.html dist/lumentide_endless.html
 
 ## Current work
 - Playtime/retention push for CrazyGames Basic Launch (2026-12-02): the plan, numbers and how to verify are in `lt_features/retention_handoff.md`.
+- **Tide Run** (PLAY; `DIVES[4]`, `free: 1, run: 1`) is the run-based mode meant to lift sessions toward 10 minutes. Plan: `lt_features/tiderun_plan.md`. The binding interface between modules is `lt_features/tiderun_contract.md`.
+  - **Modules:** `game/road.js` (`ROAD`: seeded Tide Road, beats, envelope-sized caves, spots), `game/hazards.js` (`HAZ`: seven non-combat hazards), `game/runmeta.js` (`RUNMETA`: gifts, objectives, shrine).
+  - **Build:** `build_ls.mjs` inlines the modules at `/*ROAD*/`, `/*HAZ*/` and `/*RUNMETA*/`. A missing module becomes `var X = null`, and `ls.js` must work with any of them null.
+  - **Light and state:** light constants live in the `LIGHT` table in `ls.js`. `RUN` and `MOD` are the shared state.
+  - **CrazyGames gameplay events:** they stay on in `gift` and `runover`; only the menu or pause stops them.
+  - **Hard limits:**
+    - Prims are baked into terrain chunks: never mutate `PRM` for a built cell, and keep at most 256 prims.
+    - The terrain SDF only covers y −64…0.
+    - Cave chambers must pass the U-turn clearance test (`tools/tiderun/verify/chamber_probe.mjs`).
+    - Hazard tells need at least 2 s and 50 m of warning.
+  - **Checks:**
+    - `node tools/tiderun/haz_check.mjs`, `meta_check.mjs`, `road_check.mjs`
+    - `node tools/tiderun/verify/static_checks.mjs`, `light_sim.mjs --fromcode`, `cave_env.mjs --road`
+    - `node tools/tiderun/smoke.cjs` (the real game script with a fake renderer)
+  - **Shader compile check:** load `dist/stream.html` to the menu in headless Chrome with SwiftShader (`--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-surface --ignore-gpu-blocklist`, about 110 s). Dive or world generation hangs under SwiftShader, so real play needs a GPU.
+  - **Owner's rule for verifiers:** a verifier that wants a feature cut has to negotiate with the other verifier, presenting at least 3 alternatives plus "cut".
 
 ## Things to know
 - Swimmer uniforms: UF[123] scale (0 hides), UF[186] type, UF[187] skin (3 = Boiling Ink), UF[188..191] shell glow / flash / ink Hz / rim light (UF[191] > 1.5 = menu hero, drawn in front of the terrain).
