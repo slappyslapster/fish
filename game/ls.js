@@ -83,7 +83,7 @@ var MOD = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streak
 const MOD0 = Object.assign({}, MOD);  // the defaults, restored at every run start
 // Riptide (Canyon Rush). rushV(s) is the speed envelope the canyon is built for (road.js calls it at build time); the swimmer's real
 // speed rises in +1 m/s gears at each Opening and never exceeds it. m: metres down the canyon (best reached this run), tier per tierLen m
-var RUSH = { guardCap: 12, armDelay: 15, armT: 0, shedAllTier: 2, armed: 0, graceS: null, idleH: .1, idleV: .7, catchGap: .6,  /* rebuilding after a hit: one fish per catchGap s (the first shoal comes at full rate) */ looseLock: 1.2, pull: 0, lastCatch: -9, k: .004, capAdd: 12, tierLen: 600, m: 0, tier: 0, best: 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, dir: [0, 1], bestTold: 0 };
+var RUSH = { openT: 30, guardCap: 12, armDelay: 15, armT: 0, shedAllTier: 2, armed: 0, graceS: null, idleH: .1, idleV: .7, catchGap: .6,  /* rebuilding after a hit: one fish per catchGap s (the first shoal comes at full rate) */ looseLock: 1.2, pull: 0, lastCatch: -9, k: .004, capAdd: 12, tierLen: 600, m: 0, tier: 0, best: 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, dir: [0, 1], bestTold: 0 };
 function rushSp() { return Math.min(swim().base + RUSH.gear, rushV(RUSH.m)); }  // the swimmer's speed in gears, never above the envelope
 function rushV(s) { const b = swim().base; return Math.min(b + RUSH.capAdd, b + RUSH.k * Math.max(0, s)); }
 // the seed per mode: Riptide has its own canyon of the day
@@ -882,7 +882,8 @@ function rushTick(dt) { RUN.t += dt;
 // The first 15 s are covered (hits only shed), the Shellback's shell saves one, and after a hit you are covered until you have passed the
 // next obstacle set (at most 4 s). Also called by hazards.js for a sandfall pour. Returns true when the run ended
 function rushHit(type) { if (!D.rush || !RUN.on || G.st !== 'play' || RUSH.grace > 0) return false; RUSH.hits++; RUSH.pull = .8; rushGrace();
-  if (rushGuarded() || RUN.t < 15) { RUSH.armT = RUN.t + RUSH.armDelay; cut(RUSH.tier >= RUSH.shedAllTier ? 0 : Math.min(G.n, 4), 'hard'); if (!RUSH.told.hit) { RUSH.told.hit = 1; runHint('Your shoal took the hit. Catch fish to be guarded again.', 5); } return false; }
+  // the opening is forgiving: no run ends in its first 30 s (RUSH.openT), so a first mistake before the shoal has formed only sheds fish
+  if (rushGuarded() || RUN.t < RUSH.openT) { RUSH.armT = RUN.t + RUSH.armDelay; cut(RUSH.tier >= RUSH.shedAllTier ? 0 : Math.min(G.n, 4), 'hard'); if (!RUSH.told.hit) { RUSH.told.hit = 1; runHint('Your shoal took the hit. Catch fish to be guarded again.', 5); } return false; }
   if (SWI === 1 && G.shellCd <= 0) { G.shellCd = 25 * cdm(); G.shellFx = 1; pop('SHELL BLOCK', '#8ff', 1); tone(520, 260, .5, .18, 'triangle'); onShell(); return false; }  // the Shellback's shell still saves one
   rushOver(type || 'crash'); return true; }
 // grace after a hit: until the swimmer is past the next obstacle set (road.js rushSets), at most 4 s; 1.5 s without the set list

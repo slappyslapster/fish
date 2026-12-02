@@ -65,6 +65,6 @@ Runs of 1–4 minutes with instant retry: the "one more try" mode, complementing
     - sandfalls in a Squeeze
     - any set within 1.5 s after a bend
 - **Forward-only as a visible current:** current streaks always flow down-canyon. Past 50° off the canyon direction the current eases you back, like the existing world-edge current. No hard stop.
-- **Start:** no obstacles for 6 s; the starter fish line threads one wide pillar gap; no run can end before 15 s.
+- **Start:** no obstacles for 6 s; the starter fish line threads one wide pillar gap; no run can end before 30 s (`RUSH.openT`; raised from 15 s after a bot novice died at 0:17 on one hit).
 - **Best-distance buoy:** a softly glowing marker in today's canyon at your best distance.
 - **Bot anomalies added:** two-axis sets, a set within 1.5 s of a bend, a death in the first 15 s, more than 40 s between Openings.

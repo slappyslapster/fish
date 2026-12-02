@@ -43,6 +43,12 @@ cp dist/stream.html dist/lumentide_endless.html
     - `node tools/tiderun/verify/static_checks.mjs`, `light_sim.mjs --fromcode`, `cave_env.mjs --road`
     - `node tools/tiderun/smoke.cjs` (the real game script with a fake renderer)
   - **Shader compile check:** load `dist/stream.html` to the menu in headless Chrome with SwiftShader (`--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-surface --ignore-gpu-blocklist`, about 110 s). Dive or world generation hangs under SwiftShader, so real play needs a GPU.
+  - **Bot playtests:** `node tools/tiderun/bots.cjs` (Tide Run) and `node tools/tiderun/bots_rush.cjs` (Riptide) play full runs on the real game script with a fake renderer and a JS mirror of the terrain. Reports: `tools/tiderun/bot_report.md`, `bot_rush_report.md`. The pass condition for Riptide is that the `line` bot takes 0 hits.
+- **Riptide** (menu button RIPTIDE; `DIVES[5]`, `free: 1, run: 1, rush: 1`; code flag `rush`) is the tunnel-runner mode. Spec with revisions: `lt_features/canyonrush_spec.md`.
+  - **Rules** (`RUSH`, `rushV`, `rushHit`, `rushTick` in `ls.js`): speed rises with distance in +1 m/s gears at Openings, capped at base + 12; a current keeps you heading down-canyon; 12 fish guard you (a hit sheds the shoal, a hit unguarded ends the run, the guard re-forms after 15 s); no run ends in the first 30 s.
+  - **Course:** the rush profile in `road.js` (`ROAD.reset(seed, { rush: 1 })`, `rushSets`, `clearLine`). Check with `node tools/tiderun/road_check.mjs --rush` and `tools/tiderun/verify/rush_fly.mjs`.
+  - **Hazards:** only jelly curtains with a gap, urchin floors (tier 2+) and sandfalls (tier 4+). No generic jelly fields and no procedural cave spikes in rush.
+  - It has no light meter, gifts, objectives or Dusk Front.
   - **Owner's rule for verifiers:** a verifier that wants a feature cut has to negotiate with the other verifier, presenting at least 3 alternatives plus "cut".
 
 ## Things to know
