@@ -43,8 +43,9 @@ const SL=vec3f(.03,.0135,.0095);
 const SUN=vec3f(1.,.95,.82)*3.4;
 fn wcol(y:f32,rd:vec3f)->vec3f{let df=exp(min(y,0.)*.03);let up=smoothstep(-.6,1.,rd.y);
 var c=mix(vec3f(.002,.014,.045),vec3f(.03,.19,.25),df*(.18+.82*up));
-let s=max(dot(rd,u.sun.xyz),0.);c+=vec3f(.09,.3,.34)*df*(.35*pow(s,5.)+.45*pow(s,40.));return c;}
-fn fog(c:vec3f,p:vec3f)->vec3f{let v=p-u.cam.xyz;let d=length(v);let T=exp(-SV*d);return c*T+wcol(mix(u.cam.y,p.y,.3),v/max(d,1e-4))*(1.-T);}
+let s=max(dot(rd,u.sun.xyz),0.);c+=vec3f(.09,.3,.34)*df*(.35*pow(s,5.)+.45*pow(s,40.));
+if(u.env.z>0.){c=mix(c,vec3f(.42,.2,.62)*dot(c,vec3f(.3,.55,.15))*1.5+vec3f(.01,.003,.016),u.env.z);}return c;}  // dusk: UF[130] (env.z) 0..1 turns the water violet
+fn fog(c:vec3f,p:vec3f)->vec3f{let v=p-u.cam.xyz;let d=length(v);let T=exp(-SV*d*select(1.,1.+.8*u.env.z,u.env.z>0.));return c*T+wcol(mix(u.cam.y,p.y,.3),v/max(d,1e-4))*(1.-T);}
 fn sunL(y:f32)->vec3f{return SUN*u.env.x*exp(SL*min(y,0.)/u.sun.y);}
 fn ambL(y:f32,ny:f32)->vec3f{return exp(SL*min(y,0.)*1.1)*mix(vec3f(.07,.13,.14),vec3f(.17,.42,.5),smoothstep(-.6,1.,ny));}
 fn shd(p:vec3f,n:vec3f)->f32{let q=u.svp*vec4f(p+n*.12,1.);let uv=vec2f(q.x*.5+.5,.5-q.y*.5);
@@ -83,7 +84,7 @@ fn sdBox(p:vec3f,b:vec3f)->f32{let q=abs(p)-b;return length(max(q,vec3f(0.)))+mi
 fn sdCap(p:vec3f,a:vec3f,b:vec3f,r:f32)->f32{let pa=p-a;let ba=b-a;let h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h)-r;}
 // game map: an open seabed (hills, dunes, canyon channels, rock ridges) with placed mesas, spires, arches and carved grottos
 fn lane(xz:vec2f)->vec4f{return vec4f(1e3,0.,0.,0.);}
-var<private> LMM:u32=0u;var<private> CVO:bool=false;var<private> CAT:vec3f;var<private> CAB:vec3f;
+var<private> KT:f32=0.;var<private> LMM:u32=0u;var<private> CVO:bool=false;var<private> CAT:vec3f;var<private> CAB:vec3f;
 fn caveD(p:vec3f)->vec3f{let ns=i32(sp.cvn.y);var dc=1e3;var bc=vec3f(0.);var br=1.;var inS=false;
 for(var s=0;s<ns;s++){let hv=sp.cvh[s];if(distance(p,hv.xyz)>=hv.w){continue;}inS=true;let rg=sp.cvr[s];
 for(var i=i32(rg.x);i<i32(rg.x+rg.y);i++){let A=sp.cav[i*2];let B=sp.cav[i*2+1];let pa=p-A.xyz;let ba=B.xyz-A.xyz;let h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.,1.);let c=A.xyz+ba*h;var e=0.;var r=0.;
@@ -99,7 +100,7 @@ let av=1.7*br-9.;if(dc<2.&&av>=3.){let cl=floor(p.xz/2.6);let ci=vec2i(cl);let h
  if(hs<.65){let L2=min(L*.55,av*.38);let tt=clamp((p.y-bot)/L2,0.,1.);sb=max(q-rad*1.25*(1.-tt)-.05,max(bot-1.5-p.y,p.y-bot-L2))*.6;}}
 return vec3f(dc,sk,sb);}
 // Tide Road (runs only, sp.rdh.x>0): the route polyline (rdn: x,z,s,heading) and its beat table (rds, 4 rows a beat: [s0,s1,kind,plateau top], hills/canyon/ridge/terrace,
-// [edge,rough,base offset,crag], kind data: canyon [-,half width,meander,rise] / cave [skylight s,plateau s0,s1,half width]). Mirrored by colR() in game/road.js.
+// [kelp threshold,rough,base offset,crag], kind data: canyon [-,half width,meander,rise] / cave [skylight s,plateau s0,s1,half width]). Mirrored by colR() in game/road.js.
 // rdQ -> (distance, s, signed side u): mitred slabs between the nodes' bisector planes, so s and u stay continuous across the polyline's joints
 fn rdQ(q:vec2f)->vec3f{let n=i32(sp.rdh.x);var bd=1e9;var bs=0.;var bu=0.;for(var i=0;i<n-1;i++){let A=sp.rdn[i];let B=sp.rdn[i+1];let ta=vec2f(sin(A.w),cos(A.w));let tb=vec2f(sin(B.w),cos(B.w));let da=dot(q-A.xy,ta);let db=dot(q-B.xy,tb);
  if(da>=0.&&db<=0.){let t=da/max(da-db,1e-6);let P=mix(A.xy,B.xy,t);let T=normalize(mix(ta,tb,t));let u=T.y*(q.x-P.x)-T.x*(q.y-P.y);if(abs(u)<bd){bd=abs(u);bs=mix(A.z,B.z,t);bu=u;}}}
@@ -110,7 +111,7 @@ let RD=sp.rdh.x>0.;var RQ=vec3f(1e9,0.,0.);var bo=0.;var RC=vec4f(0.);var RP=vec
 if(RD){RQ=rdQ(q);let wr=1.-smoothstep(100.,160.,RQ.x);var a2=vec4f(0.);var a3=vec4f(0.);var ws=0.;var cw=0.;var cp=vec4f(0.);
  for(var k=0;k<i32(sp.rdh.y);k++){let S0=sp.rds[k*4];let w=smoothstep(S0.x-30.,S0.x+30.,RQ.y)*(1.-smoothstep(S0.y-30.,S0.y+30.,RQ.y));if(w<=0.){continue;}ws+=w;a2+=w*sp.rds[k*4+1];a3+=w*sp.rds[k*4+2];let S3=sp.rds[k*4+3];
   if(S0.z==1.){cw+=w;cp+=w*S3;}if(S0.z==2.){let wp=smoothstep(S3.y-25.,S3.y,RQ.y)*(1.-smoothstep(S3.z,S3.z+25.,RQ.y))*(1.-smoothstep(S3.w-25.,S3.w,RQ.x));if(wp>RP.x){RP=vec4f(wp,S0.w,S3.x,0.);}}}
- let N2=vec4f(.8,0.,4.,0.);let N3=vec4f(.82,.8,0.,.9);P2=mix(N2,a2+(1.-ws)*N2,wr);P3=mix(N3,a3+(1.-ws)*N3,wr);bo=P3.z;P3.z=0.;if(cw>0.){RC=vec4f(cw*wr,cp.yzw/cw);}}
+ let N2=vec4f(.8,0.,4.,0.);let N3=vec4f(.2,.8,0.,.9);P2=mix(N2,a2+(1.-ws)*N2,wr);P3=mix(N3,a3+(1.-ws)*N3,wr);bo=P3.z;P3.z=0.;KT=P3.x;if(cw>0.){RC=vec4f(cw*wr,cp.yzw/cw);}}
 else if(P3.z>.5){let b1=fbm(vec3f(q*.0016,sd+21.),2);let b2=fbm(vec3f(q*.0016,sd+33.),2);let b3=fbm(vec3f(q*.0019,sd+45.),2);
 P2=vec4f(.3+1.7*clamp(.5+b3*1.5,0.,1.),34.*smoothstep(-.12,.18,b1),20.*smoothstep(-.12,.18,b2),smoothstep(-.05,.2,-b1-b2*.5));P3=vec4f(mix(.82,.6,smoothstep(.1,.45,b1)),.6+.8*clamp(.5+b2,0.,1.),1.,.6+1.2*clamp(.5-b3,0.,1.));}
 var h=tb.x+9.*P2.x*fbm(vec3f(q*.0035,sd),4)+3.5*P3.y*fbm(vec3f(q*.013,sd+3.),3);if(RD){h+=bo;}
@@ -120,7 +121,7 @@ if(RC.x>0.){let mv=RC.z*(22.*sin(RQ.y*.011)+9.*sin(RQ.y*.029+1.3));let wl=smooth
 var rd=1.-abs(fbm(vec3f(q*.0024,sd+11.),3)*2.);h+=P2.z*smoothstep(.85,.98,rd)*(.6+.4*fbm(vec3f(q*.02,sd),2));
 if(P2.w>0.){let hh=(h-tb.x)/6.;let th=tb.x+(floor(hh)+smoothstep(.3,.7,fract(hh)))*6.;h=mix(h,th,P2.w);}
 var fw=false;var fv=0.;for(var i=5;i<20;i++){let r=sp.reg[i];if(r.z>0.){let w=1.-smoothstep(r.z*.75,r.z*1.4,distance(q,r.xy));if(w>0.){if(!fw){fw=true;fv=1.5*fbm(vec3f(q*.03,sd),2);}h=mix(h,tb.x+fv,w);}}}
-var cw4=P3.w;if(RP.x>0.){var pt=RP.y+1.5*fbm(vec3f(q*.02,sd+71.),3);if(RP.z>0.){pt=mix(pt,-24.,1.-smoothstep(7.,12.,length(vec2f(RQ.y-RP.z,RQ.z))));}h=mix(h,pt,RP.x);cn*=1.-RP.x;rd*=1.-RP.x;cw4=mix(cw4,.6,RP.x);}
+var cw4=P3.w;if(RP.x>0.){var pt=RP.y+1.5*fbm(vec3f(q*.02,sd+71.),3);if(RP.z>0.){pt=mix(pt,-24.,1.-smoothstep(7.,12.,length(vec2f(RQ.y-RP.z,RQ.z))));}h=mix(h,pt,RP.x);cn*=1.-RP.x;rd*=1.-RP.x;cw4=mix(cw4,.6,RP.x);KT=mix(KT,.9,RP.x);}
 let ni=i32(sp.cvn.z);for(var i=0;i<ni;i++){let I=sp.isl[i];let r=distance(q,I.xy);if(r<I.z*1.6){let w=fbm(vec3f(q*.006,sd+61.),3);let t=clamp(1.-r/(I.z*(1.+.5*w)),0.,1.);
  let rid=1.-abs(fbm(vec3f(q*.017,sd+67.),3)*2.);let hb=select(tb.x,min(h,tb.x),RD);let hp=hb+(-15.-hb)*smoothstep(0.,.55,t)+(I.w+15.)*smoothstep(.5,.6,t)+16.*t*(1.-t)*(rid-.45);h=max(h,hp);}}
 return vec4f(h,cn,rd,cw4);}
@@ -351,7 +352,8 @@ let r1=hh(sd+2u);let r2=hh(sd+3u);let r3=hh(sd+4u);
 let dw=distance(xz,sp.wh.xz);let ds=distance(xz,sp.sh.xz);
 var h=0.;var b=vec4f(r1,1.,r2,0.);
 if(ty==0u){
-if(nn.y<.72||y<-53.||(sp.gm.x>.5&&(fbm(vec3f(xz*.005,9.),2)<sp.reg[0].x||length(xz)<80.||clear(xz)))||(sp.gm.x<.5&&(abs(length(xz-vec2f(15.,60.))-36.)<8.||forest(xz)+.18*n3(vec3f(xz*.09,3.))<.08))||dw<20.||ds<26.||(sp.gm.x<.5&&(distance(xz,vec2f(-6.,115.))<26.||distance(xz,vec2f(-50.,92.))<16.))){return INV;}
+var kt=sp.reg[0].x;if(sp.rdh.x>0.){_=colG(xz);kt=KT;}  // Tide Road: kelp threshold per beat (P3.x of the road table; caves none)
+if(nn.y<.72||y<-53.||(sp.gm.x>.5&&(fbm(vec3f(xz*.005,9.),2)<kt||length(xz)<80.||clear(xz)))||(sp.gm.x<.5&&(abs(length(xz-vec2f(15.,60.))-36.)<8.||forest(xz)+.18*n3(vec3f(xz*.09,3.))<.08))||dw<20.||ds<26.||(sp.gm.x<.5&&(distance(xz,vec2f(-6.,115.))<26.||distance(xz,vec2f(-50.,92.))<16.))){return INV;}
 for(var j=1;j<7;j++){let yy=y+f32(j)*6.;if(yy<-3.&&sdAll(vec3f(xz.x,yy,xz.y))<1.2){return INV;}}
 h=(-1.3-y)*select(.82+.18*r3,.35+.4*r3,hh(sd+9u)<.3);b.y=.75+.55*r2;b.w=hh(sd+11u)*2.-1.;
 }else if(ty==1u){

@@ -6,9 +6,9 @@ var ROAD = (() => {
   const SPC = 60, NN = 64, NS = 20, CW = 600, PT = -13, SPK = .3, TA = 26 * Math.PI / 180, RV = 45;  // node spacing, table capacity, cell, plateau top, stalactite cap (× radius), ramp slope, vertical-arc radius
   const PMIN = PT - 1.3125 - .315 - .05, ROOF = PMIN - 4.3;  // plateau's guaranteed lowest top (bounded top noise + surface noise), highest allowed cave roof
   const BEATS = ['rest', 'build', 'peakA', 'rest2', 'peakB'], TB = [[15, 20, 22, 13, 25], [15, 23, 27, 13, 32], [15, 26, 33, 14, 42]];  // seconds per beat: zone 1, zone 2, zone 3+
-  // biome terrain: P2 = [hills, noise canyons, ridges, terraces], P3 = [canyon edge, roughness, base offset, crag]; N2/N3 = the neutral plain off the road
-  const BIO = { open: [[.45, 0, 0, 0], [.82, .5, 7, .7]], kelp: [[.4, 0, 0, 0], [.82, .6, 5, .7]], spires: [[.7, 0, 3, 0], [.82, .8, 0, .9]], arches: [[.6, 0, 2, .25], [.82, .7, 0, 1]], isles: [[.8, 0, 5, 0], [.82, .9, -2, 1]],
-    canyon: [[.6, 0, 0, 0], [.82, .8, 0, 1.2]], islands: [[.5, 0, 0, 0], [.82, .6, -3, .8]], cave: [[.4, 0, 0, 0], [.82, .6, -9, .8]] }, N2 = [.8, 0, 4, 0], N3 = [.82, .8, 0, .9];
+  // biome terrain: P2 = [hills, noise canyons, ridges, terraces], P3 = [kelp threshold (renderer kelp placement; lower = denser, .9 = none), roughness, base offset, crag]; N2/N3 = the neutral plain off the road
+  const BIO = { open: [[.45, 0, 0, 0], [-.35, .5, 7, .7]], kelp: [[.4, 0, 0, 0], [-.6, .6, 5, .7]], spires: [[.7, 0, 3, 0], [.35, .8, 0, .9]], arches: [[.6, 0, 2, .25], [.35, .7, 0, 1]], isles: [[.8, 0, 5, 0], [.35, .9, -2, 1]],
+    canyon: [[.6, 0, 0, 0], [.4, .8, 0, 1.2]], islands: [[.5, 0, 0, 0], [.3, .6, -3, .8]], cave: [[.4, 0, 0, 0], [.9, .6, -9, .8]] }, N2 = [.8, 0, 4, 0], N3 = [.2, .8, 0, .9];
   const HZ = { canyon: ['current', 'rockfall', 'sandfall', 'dusk'], islands: ['current', 'jelly', 'dusk'], spires: ['urchin'], arches: ['urchin'], isles: ['urchin'], open: ['jelly', 'geyser'], kelp: ['jelly', 'geyser'], cave: ['urchin', 'murk'] },
     HMIN = { current: 1, jelly: 1, urchin: 2, geyser: 2, murk: 2, dusk: 3, rockfall: 3, sandfall: 3 };
   const CNAME = ['The Lantern Hollow', 'The Glass Vault', 'The Coral Throat', 'The Tide Halls', 'The Sunken Nave', 'The Pearl Gallery', 'The Ember Deep', 'The Whale Road'];
