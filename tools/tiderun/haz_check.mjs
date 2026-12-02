@@ -13,11 +13,11 @@ const G = { st: 'play', t: 0, x: 0, y: -25, z: 0, yaw: 0, v: 18, vy: 0, n: 0, cu
 const D = { run: 1, free: 1 }, RUN = { on: 1, light: 75, lightMax: 120, zone: 1 };
 const MOD = { catchR: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0 };
 const ENV = { cutN: 0, hints: [], events: [], tones: 0, pops: [] };
-const gy = (x, z) => -40 + 3 * Math.sin(x / 50) * Math.cos(z / 60), topY = gy;
+const gy = (x, z) => -40 + 3 * Math.sin(x / 50) * Math.cos(z / 60), topY = (x, z) => ENV.roof ? ENV.roof(x, z) : gy(x, z);
 function addLoose(x, y, z, vx, vy, vz, m) { if (nL >= MAXL) return; LF.set([x, y, z, vx, vy, vz, 0, m], nL * 8); nL++; }
 function loseKeys(k) { for (let i = k; i < G.n; i++) TT[i] = 0; }
 function cut(k) { if (k >= G.n) return; for (let i = k; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], 0, 0, 0, 0); } ENV.cutN += G.n - k; G.n = k; G.cuts++; G.cutCd = .8; }
-const pop = t => ENV.pops.push(t), hint = t => ENV.hints.push(t), tone = () => ENV.tones++, SFX = { join() {} };
+const pop = t => ENV.pops.push(t), hint = t => { ENV.hints.push(t); return ENV.hintOk ? ENV.hintOk() : undefined; }, tone = () => ENV.tones++, SFX = { join() {} };
 var META = { run: {} }; const metaSave = () => {}; var RUNMETA = { onEvent(k, v) { ENV.events.push(v); } }; var ROAD = null;
 function swim() { return { base: ENV.base || 15, per: .25 }; }
 `;
@@ -164,6 +164,9 @@ for (const zone of [3, 4]) { // sandfalls
       if (ph === 1) { G.yaw += base / 8 * DT; if (G.yaw >= Math.PI) { G.yaw = Math.PI; ph = 2; tb = G.t; } } else if (ph === 2 && G.t - tb > 1) ph = 3; else if (ph === 3) { G.yaw += base / 8 * DT; if (G.yaw >= 2 * Math.PI) { G.yaw = 0; ph = 4; } } if (ph >= 1) gU = Math.min(gU, h.d); } });
     check('dusk: hover 7 s / U-turn lets it close', 3, g7 >= 0 && g7 < 25 && gU < g0 - 15, nm + ': gap 40 -> ' + f1(g7) + ' m after 7 s hovering; U-turn ' + f1(g0) + ' -> ' + f1(gU) + ' m'); }
   { const E = mkD(15, 2000), R = sim(E, { v: .55 * 15, n: 6, y: -28, z0: -5, T: 18 }), w = E.HAZ.dbg.find(e => e.ev === 'wake'), hit = E.HAZ.dbg.find(e => e.ev === 'hit');
+    { const E3 = mkD(15, 2000); let ph = 0, tb = 0, gU = 99; sim(E3, { v: 15, n: 0, y: -28, z0: -5, T: 12, steer: G => { const h = E3.HAZ.L[0]; if (h.st !== 1) return; if (!ph && h.age > 1) { ph = 1; E3.ENV.roof = () => -15; }  /* in a cave: rock 13 m overhead */
+      if (ph === 1) { G.yaw += 15 / 8 * DT; if (G.yaw >= Math.PI) { G.yaw = Math.PI; ph = 2; tb = G.t; } } else if (ph === 2 && G.t - tb > 1) ph = 3; else if (ph === 3) { G.yaw += 15 / 8 * DT; if (G.yaw >= 2 * Math.PI) { G.yaw = 0; ph = 4; E3.ENV.roof = null; } } if (ph >= 1) gU = Math.min(gU, h.d); } });
+      check('dusk frozen in caves: U-turn safe', 3, gU > 10 && !E3.HAZ.dbg.some(e => e.ev === 'hit'), 'Manta U-turn in a cave chamber: gap never below ' + f1(gU) + ' m, not caught'); }
     check('dusk hover: catches, tell >= 2 s', 3, !!hit && hit.x >= 2, 'hovering Manta caught ' + (hit ? f1(hit.x) : '-') + ' s after the rumble + streaks, light drain x' + f1(R.lmMax) + ', fish lost ' + R.lost);
     check('dusk inside: x2, fish hidden', 3, Math.abs(R.lmMax - 2) < 1e-6 && E.HAZ.hidesFish(E.G.x, E.G.y, E.G.z - 20) && !E.HAZ.hidesFish(E.G.x, E.G.y, E.G.z + 40), 'lightMul ' + f1(R.lmMax) + ', behind hidden, ahead visible');
     check('dusk costs no fish, no light loss', 3, R.lost === 0 && R.direct === 0, '');
@@ -201,6 +204,13 @@ for (const zone of [3, 4]) { // Shadow Wrasse: the disabled fallback, still chec
   check('first-time hints stored', 2, E.META.run.hzSeen && E.META.run.hzSeen.current === 1 && E.ENV.hints.length === 2, Object.keys(E.META.run.hzSeen || {}).join(','));
   E.HAZ.reset(); E.HAZ.build([site('current', 2, { along: 1, ang: 0, y: -28 })]); const h0 = E.ENV.hints.length; sim(E, { v: vZ(2), n: 10, y: -28, T: 20 }); check('hint only once', 2, E.ENV.hints.length === h0, 'no repeat');
 }
+{ // a rate-limited hint() (returns false) must not burn the once-per-player flag: retried while the hazard is near
+  const E = fresh(2); let n = 0; E.ENV.hintOk = () => ++n > 3; E.HAZ.build([site('current', 2, { along: 1, ang: 0, y: -28 })]); sim(E, { v: vZ(2), n: 10, y: -28, T: 20 });
+  check('hint retried until shown', 2, n === 4 && E.META.run.hzSeen.current === 1, n + ' hint() calls, the 4th accepted; flag set after it');
+  const E2 = fresh(2); E2.ENV.hintOk = () => false; E2.HAZ.build([site('current', 2, { along: 1, ang: 0, y: -28 })]); sim(E2, { v: vZ(2), n: 10, y: -28, T: 20 });
+  check('hint never shown -> not marked seen', 2, !E2.META.run.hzSeen || !E2.META.run.hzSeen.current, E2.ENV.hints.length + ' attempts, flag unset');
+  const E3 = fresh(3); E3.ENV.hintOk = () => false; E3.HAZ.build([site('dusk', 3)]); sim(E3, { v: 15, n: 0, y: -28, z0: -5, T: 6 }); E3.ENV.hintOk = null; for (let s = 0; s < 60; s++) { E3.G.t += DT; E3.HAZ.step(DT); }
+  check('dusk hint retried', 3, E3.META.run.hzSeen.dusk === 1, 'shown once hint() accepts'); }
 // ---- table
 const w = [0, 0, 0, 0]; rows.forEach(r => r.forEach((c, i) => w[i] = Math.max(w[i], String(c).length)));
 for (const r of [['check', 'zone', 'result', 'detail'], ...rows]) console.log(r.map((c, i) => String(c).padEnd(w[i])).join('  '));

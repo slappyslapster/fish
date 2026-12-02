@@ -17,7 +17,7 @@ var HAZ = (() => {
     vExp = n => (typeof swim === 'function' ? swim().base : 15) + .25 * Math.min(n, 40), rtOf = v => (6 + 14 * cl((v - 13) / 14, 0, 1)) * (v > 25 ? 1.2 : 1),
     gnd = (x, z, cave) => cave ? gy(x, z) : topY(x, z), mod = (k, d) => typeof MOD !== 'undefined' && MOD && MOD[k] != null ? MOD[k] : d,
     seen = () => { const R = typeof META !== 'undefined' && META && META.run; return R ? R.hzSeen || (R.hzSeen = {}) : SEEN0; },
-    first = (t, msg) => { const S = seen(); if (S[t]) return; S[t] = 1; hint(msg, 5.5); if (S !== SEEN0 && typeof metaSave === 'function') metaSave(); },
+    first = (t, msg) => { const S = seen(); if (S[t]) return true; if (hint(msg, 5.5) === false) return false; S[t] = 1; if (S !== SEEN0 && typeof metaSave === 'function') metaSave(); return true; },  // seen only once the hint was really shown (hint() may be rate-limited)
     cue = (d, f0, f1, dur, v, ty) => { if (d < VIS) tone(f0, f1, dur, v * cl(1.15 - d / VIS, .2, 1), ty); },  // soft positional cue: quieter far away
     log = (ev, h, x) => { if (O.dbg) O.dbg.push({ ev, ty: h ? h.t : '', id: h ? h.id : -1, t: G.t, d: h ? h.d : 0, x }); },
     ev = h => { log('ok', h); if (typeof RUNMETA !== 'undefined' && RUNMETA && RUNMETA.onEvent) RUNMETA.onEvent('haz', h.ot); },
@@ -130,7 +130,7 @@ var HAZ = (() => {
   function step(dt) { const t = G.t; PV[0] = PV[1] = PV[2] = 0; MW = 0;
     if (nbu > 0 && (nbT -= dt) <= 0) { nbu--; nbT = 25; }  // nipBlock charges recharge one per 25 s, like the Shellback's shell
     for (let i = 0; i < L.length; i++) { const h = L[i], T = TY[h.t]; if (!T.track) h.d = Math.hypot(G.x - h.x, G.z - h.z) - h.R;
-      if (h.d < 100 && !h.told && T.hint) { h.told = 1; first(h.t, T.hint); cue(h.d, ...T.cue); }  // first sight: a hint once per player, a soft tone each time
+      if (h.d < 100 && T.hint) { if (!h.told) { h.told = 1; cue(h.d, ...T.cue); } if (!h.hn && (h.ht = (h.ht || 0) - dt) <= 0) { h.ht = .5; h.hn = first(h.t, T.hint); } }  // first sight: a soft tone each time; the hint once per player, retried while near
       T.step(h, t, dt); }
     if (LT > 0) { PV[1] += 13 * Math.sin(Math.PI * cl(1 - LT, 0, 1)); LT -= dt; }  // geyser lift: a smooth rise of ~8 m over 1 s
     if (SB > .01) { PV[0] += Math.sin(G.yaw) * 12 * SB; PV[2] += Math.cos(G.yaw) * 12 * SB; SB *= Math.exp(-dt * 1.2); }
@@ -166,7 +166,7 @@ var HAZ = (() => {
       if (h.st === 4) return;
       if (h.st === 0) { if (d > 250) { if (own === h) this.kill(h); return; } if (!own && d < 200) own = h; h.a += dt * .45; this.mv(h, h.x + Math.cos(h.a) * 7, h.y + Math.sin(h.a * .7), h.z + Math.sin(h.a) * 7, 4, dt);
         if (own === h && d < 70 && G.n >= 2 && !isRest(G.x, G.z)) { h.st = 1; h.age = 0; h.c0 = G.cash; h.cd = 1.5; h.side = ((h.px - G.x) * Math.cos(G.yaw) - (h.pz - G.z) * Math.sin(G.yaw)) < 0 ? -1 : 1; h.cz0 = G.cuts;
-          first('wrasse', 'A Shadow Wrasse is eyeing your tail. It sneaks the last fish: catch them back, outswim it, cash in, or slip through an arch or cave.'); cue(d, 660, 990, .5, .06, 'sine'); pop('SHADOW WRASSE', '#cfd8e8', 1); log('wake', h); } }
+          h.hn = first('wrasse', 'A Shadow Wrasse is eyeing your tail. It sneaks the last fish: catch them back, outswim it, cash in, or slip through an arch or cave.'); cue(d, 660, 990, .5, .06, 'sine'); pop('SHADOW WRASSE', '#cfd8e8', 1); log('wake', h); } }
       else if (h.st === 3) { h.lt += dt; const ax = h.px - G.x, az = h.pz - G.z, l = Math.hypot(ax, az) || 1; this.mv(h, h.px + ax / l * 50, h.py + 2, h.pz + az / l * 50, vr * 1.1, dt); if (h.lt > 6 || d > 170) { h.st = 4; this.kill(h); } }
       else { h.age += dt; h.cd -= dt; const n = G.n, lo = (n - 1) * 3, fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
         const why = h.age > 20 ? 'time' : G.cash !== h.c0 ? 'cash' : topY(G.x, G.z) > G.y + 3 ? 'cave' : archPass() ? 'arch' : d > 110 ? 'outrun' : h.got >= 3 ? 'full' : isRest(G.x, G.z) ? 'rest' : '';
@@ -215,7 +215,7 @@ var HAZ = (() => {
   // inside, light drains ×2 (×1 with MOD.nipBlock, the Dusk Lantern) and fish are hidden. Counter: keep swimming along the road. It freezes outside 'play'
   // and dissolves at the next rest beat: if it never caught you, "You outran the dusk" and +3 s light. Felt through HAZ.duskK() (rumble + screen-edge tint,
   // 0 at a 60 m gap, 1 at 10 m) and HAZ.duskBand() (the dark band behind you, for the minimap). Site: { type: 'dusk', x, z } on a peak beat.
-  let FR = null, DK = 0; const BAND = { on: 0, s0: 0, s1: 0, x0: 0, z0: 0, x1: 0, z1: 0, k: 0 };
+  let FR = null, DK = 0; const DUSKH = 'A Dusk Front rolls up the road behind you. Inside it, light drains twice as fast and fish hide: keep swimming along the road to stay ahead.'; const BAND = { on: 0, s0: 0, s1: 0, x0: 0, z0: 0, x1: 0, z1: 0, k: 0 };
   const roadS = (h, x, z) => { const sg = segAt(x, z); if (sg && sg.s != null) { if (sg.dir) { h.fdx = sg.dir[0]; h.fdz = sg.dir[1]; } return sg.s; } return h.s0 + (x - h.x) * h.dx + (z - h.z) * h.dz; };
   TY.dusk = {
     track: 1, busy: h => h.st === 1 || h.st === 2,
@@ -224,10 +224,12 @@ var HAZ = (() => {
     step(h, t, dt) { if (h.st === 3) return; const ss = roadS(h, G.x, G.z);
       if (h.st === 0) { h.d = Math.abs(ss - h.s0); const sg = segAt(G.x, G.z); if (FR || ss < h.s0 || ss > h.s0 + 80 || (sg && sg.beat && String(sg.beat).slice(0, 4) !== 'peak')) return;
         const b = typeof swim === 'function' ? swim().base : 15; h.vf = .75 * b; h.gap0 = 40; h.sf = ss - h.gap0; h.st = 1; h.age = 0; FR = h; h.d = h.gap0; h.fx = G.x - h.fdx * h.gap0; h.fz = G.z - h.fdz * h.gap0;
-        first('dusk', 'A Dusk Front rolls up the road behind you. Inside it, light drains twice as fast and fish hide: keep swimming along the road to stay ahead.');
+        h.hn = first('dusk', DUSKH);
         pop('DUSK FRONT BEHIND YOU', '#b9a6ff', 1); tone(55, 45, 2.2, .14, 'sawtooth'); log('wake', h, h.gap0); return; }
       if (G.st !== 'play') return;  // frozen under the gift card or pause
-      if (h.st === 1) { h.age += dt; h.sf += h.vf * dt; const gap = ss - h.sf; h.d = Math.max(0, gap); const w = cl((4 - gap) / 8, 0, 1); if (w > .5 && !h.caught) { h.caught = 1; log('hit', h, h.age); }
+      if (h.st === 1) { h.age += dt; if (!h.hn && (h.ht = (h.ht || 0) - dt) <= 0) { h.ht = .5; h.hn = first('dusk', DUSKH); }
+        if (topY(G.x, G.z) <= G.y + 3) h.sf += h.vf * dt;  // frozen while you are in a cave: chambers are built for U-turns
+        const gap = ss - h.sf; h.d = Math.max(0, gap); const w = cl((4 - gap) / 8, 0, 1); if (w > .5 && !h.caught) { h.caught = 1; log('hit', h, h.age); }
         DK = w; h.fa = 1; h.k = cl((60 - gap) / 50, 0, 1); if ((h.rk -= dt) <= 0) { h.rk = 3; if (h.k > 0) tone(50, 42, 2.6, .03 + .12 * h.k, 'sawtooth'); }  // rumble: louder as it closes
         h.fx = G.x - h.fdx * gap; h.fz = G.z - h.fdz * gap;
         if (isRest(G.x, G.z) || (!segAt(G.x, G.z) && h.age > 60) || gap > 400) { h.st = 2; h.age = 0; log('leave', h, h.caught);
