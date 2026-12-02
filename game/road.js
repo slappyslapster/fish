@@ -224,6 +224,7 @@ var ROAD = (() => {
   const cpt = (s, u) => { const f = cfr(s); return [f.x + u * f.nx, f.z + u * f.nz]; }, Y0 = () => FL + 8;
   // a set is placed only where it is seen ≥ 2.5 s ahead (line of sight down the canyon over the terrain) and not within 1.5 s after a bend (≤ 18° of heading change)
   function losOK(sa, sb) { const A = cpt(sa, 0), B = cpt(sb, 0), y = Y0() + 2; for (let k = 1; k < 12; k++) { const t = k / 12, x = A[0] + (B[0] - A[0]) * t, z = A[1] + (B[1] - A[1]) * t; if (colR(x, z).h > y - 2) return false; } return true; }
+  const losTo = (A, ya, B, yb) => { for (let k = 1; k < 16; k++) { const t = k / 16; if (colR(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t).h > ya + (yb - ya) * t - 1) return false; } return true; };
   const hdg = s => { const f = cfr(s); return Math.atan2(f.tx, f.tz); }, bendOK = (s, v) => { const h0 = hdg(s); for (const k of [.5, 1, 1.5]) { let d = hdg(s - k * v) - h0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > .314) return false; } return true; };
   // cave sets, in the two level galleries either side of the hall (the hall itself, under its skylight, is the breather): rock columns to weave between
   // ('cpillar', left/right) and tooth gates ('teeth', a slot between hanging and rising teeth, up/down). Static prims, so collisions are exact.
@@ -255,7 +256,7 @@ var ROAD = (() => {
       const vm = Math.min(15 + S.cyc, 15 + .004 * s, 27), el = (pv.ringT || 0) + (pv.s > -1e8 ? (s - pv.s) / vm : 0); if (el >= 12) { const rc = pool.filter(t => t !== 'jelly' && t !== 'sandfall'); if (rc.length) pool = rc; }  // a bonus ring every ~12-20 s of travel
       let type = first ? 'pillar' : pool[r() * pool.length | 0], u = pv.u, y = pv.y, sd = r() < .5 ? 1 : -1;
       const Ra = clp((Wl - gw / 2 - 6) / 2 - 1.6, 7, 9); let ring = null; if (type === 'arch') { const ua = sd * (Wl - Ra - 1.6 - 1); u = ua - sd * (Ra + 1.6 + gw / 2 + 1); if (Math.abs(u) > um || Math.abs(u - pv.u) > dU || Math.abs(ua - pv.u) > 1.6 * dU || Math.abs(ua) + Ra + 1.6 > Wl + 1) type = 'gate'; else { const yA = FL - 2 + Ra * .45; ring = { u: ua, y: (FL - 2 + yA + Ra - 1.6) / 2, rad: Math.min(3.6, Ra - 1.6 - 1.5) }; } }
-      if (type === 'sandfall') { u = -sd * Math.min(um, Wl * .5); if (Math.abs(u - pv.u) > dU) type = 'gate'; }
+      if (type === 'sandfall') { u = -sd * Math.min(um, Wl * .5); if (Math.abs(u - pv.u) > dU || !losTo(cpt(s - 3 * v, pv.u), pv.y, cpt(s, sd * cp.W * .9), FL + 4)) type = 'gate'; }  // a sandfall is seen ≥ 3 s ahead (line of sight over the terrain to its foot)
       if (type === 'gate' || type === 'jelly') u = lat(); else if (type === 'pillar') u = first ? 0 : lat();
       else if (type === 'lowbar') { y = yv(FL - 2 + 15); if (y - 6 < FL + 3) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'highbar') { y = yv(FL - 2 + 7); if (y + 7 > -14) type = 'pillar', u = lat(), y = pv.y; } else if (type === 'urchin') y = yv(Math.max(pv.y, FL + 10));
       // the bonus ring sits on the HARDER line, never the easy one: a second, narrower gap in a gate; outside a pillar; skimming a bar or the urchins
@@ -355,8 +356,8 @@ var ROAD = (() => {
   // the nearest segment q of system C (0 = no spikes); ls.js spikeDist applies it so collisions match the renderer. The renderer gets the zone 1-2
   // systems as a bit mask in the road table header (bit k = CSYS[k]).
   const gentle = C => !!(C && C.road && (C.zone <= 2 || C.rush)), isRamp = q => q[3] >= 0 && Math.abs(q[5] - q[1]) > .2 * Math.hypot(q[4] - q[0], q[6] - q[2]);
-  const spikeCap = (C, q) => gentle(C) ? (isRamp(q) ? 0 : .22) : SPK;
-  const sysMask = () => { let m = 0; if (typeof CSYS !== 'undefined') for (let k = 0; k < Math.min(8, CSYS.length); k++) if (gentle(CSYS[k])) m |= 1 << k; return m; };
+  const spikeCap = (C, q) => C && C.rush ? 0 : gentle(C) ? (isRamp(q) ? 0 : .22) : SPK;  // Riptide caves: no procedural spikes at all (their obstacles are static prims)
+  const sysMask = () => { let m = 0; if (typeof CSYS !== 'undefined') for (let k = 0; k < Math.min(8, CSYS.length); k++) { if (gentle(CSYS[k])) m |= 1 << k; if (CSYS[k] && CSYS[k].rush) m |= 1 << (k + 8); } return m; };  // bits 0-7 gentle, 8-15 no spikes
   // spike tips within r of (x,y,z), for faint glints: [{x, y, z, up}] (up 1 = a stalactite's tip, 0 = a stalagmite's). Cheap for r ≤ ~20 m (a few hundred cells).
   function spikeTips(x, y, z, r) { const out = [], Cs = typeof CSYS !== 'undefined' ? CSYS : []; if (!Cs.length) return out; const h3 = (a, b, c) => hu((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) * 2.3283064e-10;
     for (let ix = Math.floor((x - r) / 2.6); ix <= Math.floor((x + r) / 2.6); ix++) for (let iz = Math.floor((z - r) / 2.6); iz <= Math.floor((z + r) / 2.6); iz++) {
