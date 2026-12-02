@@ -842,7 +842,7 @@ function runOver(cause) { if (G.st !== 'play') return; const miss = runMiss(); R
   const html = `<p class=rsub>Zone ${RUN.zone} · ${fmtM(G.dist)} · ${RUN.rings} ring${RUN.rings === 1 ? '' : 's'}</p><div class=sbig>${G.score}${r.nb ? '<span class=nb>NEW BEST</span>' : ''}</div>`
     + (!r.nb && r.prev > G.score ? `<p class=rbest>${r.prev - G.score} short of your best</p>` : '') + (miss ? `<p class=miss>${miss}</p>` : '')
     + `<div class=earn><span>+${r.sd} ${IC.sd}</span>${r.fb ? `<span>+${r.fb} ${IC.sd} first-run bonus</span>` : ''}${r.rank ? `<span class=rk2>#${r.rank} on your Tide Run table</span>` : ''}</div>`
-    + (RUN.zone === 2 ? '<p class=tease>Zone 3 ahead: sandfalls and the Dusk Front.</p>' : '') + (RUNMETA && RUNMETA.endHTML ? RUNMETA.endHTML() : '') + goalHTML();
+    + (((RUNMETA && RUNMETA.bestZone ? RUNMETA.bestZone() : RUN.zone) === 2) ? '<p class=tease>Zone 3 ahead: sandfalls and the Dusk Front.</p>' : '')  /* reached zone 2, never zone 3 */ + (RUNMETA && RUNMETA.endHTML ? RUNMETA.endHTML() : '') + goalHTML();
   card('The sun has set', html, '', [['Dive again', () => startDive(RUNI, 1)], pk ? ['Buy ' + pk.name + ' and dive (' + pk.cost + ' ◎)', () => { if (RUNMETA && RUNMETA.buy) RUNMETA.buy(pk.id); startDive(RUNI, 1); }] : null, ['Menu', menu]].filter(Boolean));
   $('#card').classList.add('runc'); const cb = $('#cb'); if (!TOUCH && cb.firstChild) cb.firstChild.insertAdjacentHTML('beforeend', '<kbd class=kb>Space</kbd>'); if (cb.children.length > 1) cb.lastChild.classList.add('sm'); }
 // while the Retry overlay is up: whales, mantas and the drifting shoal keep moving (no gameplay)
@@ -1164,16 +1164,22 @@ function autopilot(ringN) {  // ?auto: follows fish strings, hops to the next st
   // rings: come in along the ring's axis. Off the axis, aim at a point 25 m out on the near side first (aiming straight at the centre
   // from the side only orbits the ring)
   if (ring) { const nx = ring.nx, nz = ring.nz, ax0 = G.x - ring.x, az0 = G.z - ring.z, sa = ax0 * nx + az0 * nz, lat = Math.abs(ax0 * nz - az0 * nx);
-    if (lat > ring.rad * (Math.abs(sa) > 6 ? .6 : 1)) { const sg = sa >= 0 ? 1 : -1, k = Math.max(12, Math.min(25, Math.abs(sa) + 6)); tx = ring.x + nx * sg * k; tz = ring.z + nz * sg * k; ty = ring.y; } }
+    // the side is kept per ring (it flips only once the swimmer is clearly round the other side), and the approach point must be open water:
+    // in a cave chamber the flip-flopping side, or a point inside the wall, pinned the assist in place
+    if (ring !== G.apR) G.apT = G.t; if (ring !== G.apR || sa * G.apS < -15) { G.apR = ring; G.apS = sa >= 0 ? 1 : -1; }
+    if (G.t - G.apT > 25) { ring.used = G.t + 30; G.apR = null; }  // 25 s on one ring without crossing it: give up on it for 30 s (nextRing skips it)
+    if (lat > ring.rad * (Math.abs(sa) > 6 ? .6 : 1)) { const k = Math.max(12, Math.min(25, Math.abs(sa) + 6)), open = sg => sdf(ring.x + nx * sg * k, ring.y, ring.z + nz * sg * k) > 2.5 && hardDist(ring.x + nx * sg * k, ring.y, ring.z + nz * sg * k) > 2;
+      const sg = open(G.apS) ? G.apS : open(-G.apS) ? -G.apS : 0; if (sg) { tx = ring.x + nx * sg * k; tz = ring.z + nz * sg * k; ty = ring.y; } } }
   // a target inside the reef plateau (a cave ring or gallery fish) is reached through the notch and the galleries: the road's racing line
   if (D.run && ROAD && ROAD.ahead && Math.hypot(tx - G.x, tz - G.z) > 25 && ty < topY(tx, tz) - 3) { const P2 = ROAD.ahead(G.x, G.z, 35); if (P2) { tx = P2.x; tz = P2.z; if (P2.y != null) ty = P2.y; } }
-  let dy = Math.atan2(tx - G.x, tz - G.z) - G.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; let ax = clamp(-dy * 3, -1, 1), ay = clamp((ty - G.y) * .4, -1, 1);
+  let dy = Math.atan2(tx - G.x, tz - G.z) - G.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; let ax = clamp(-dy * 3, -1, 1), ay = clamp((ty - G.y) * .4, -1, 1); if (ring && Math.abs(dy) > 1.6 && G.n > 8) ax = clamp(ax, -.55, .55);  // lining up behind: a wide turn, so the head never meets a long tail
   if (D.run && HAZ && HAZ.near) { const at = a => [G.x + Math.sin(G.yaw + a) * 16, G.z + Math.cos(G.yaw + a) * 16], c = at(0);  // a hazard ahead (or at a fish target; rings sit over urchin beds by design): turn to the clear side
     if (HAZ.near(c[0], c[1], 10) || (!ring && HAZ.near(tx, tz, 8))) { const l = at(.7), r = at(-.7), lb = HAZ.near(l[0], l[1], 10), rb = HAZ.near(r[0], r[1], 10); if (!lb || !rb) ax = !lb ? -1 : 1; } }
   // stuck breaker (runs): less than 12 m of headway in 4 s (pinned under a cliff, in a corner) → 3 s of climbing along the road
   if (D.run) { const S = G.ap || (G.ap = { t: 0, x: G.x, z: G.z, un: 0 }); S.t += 1 / 60;
-    if (S.t > 4) { if (Math.hypot(G.x - S.x, G.z - S.z) < 12) S.un = 3; S.t = 0; S.x = G.x; S.z = G.z; }
-    if (S.un > 0) { S.un -= 1 / 60; ay = 1; const P2 = ROAD && ROAD.ahead ? ROAD.ahead(G.x, G.z, 40) : null; if (P2) { let d2 = Math.atan2(P2.x - G.x, P2.z - G.z) - G.yaw; d2 = ((d2 + Math.PI) % TAU + TAU) % TAU - Math.PI; ax = clamp(-d2 * 3, -1, 1); } } }
+    if (S.t > 4) { if (Math.hypot(G.x - S.x, G.z - S.z) < 12) { S.un = 3; S.k = (S.k || 0) + 1; } S.t = 0; S.x = G.x; S.z = G.z; }  // S.k alternates the remedy
+    if (S.un > 0) { S.un -= 1 / 60; const P2 = ROAD && ROAD.ahead ? ROAD.ahead(G.x, G.z, 40) : null, inCave = G.y < topY(G.x, G.z) - 3;  // in a cave the way out is the gallery, not up into the roof
+      ay = inCave && P2 && P2.y != null ? clamp((P2.y - G.y) * .4, -1, 1) : 1; if (S.k % 2 === 0) { ax = 1; ay = inCave ? 0 : 1; } /* every other time: turn right round (a wall between us and the road ahead) */ else if (P2) { let d2 = Math.atan2(P2.x - G.x, P2.z - G.z) - G.yaw; d2 = ((d2 + Math.PI) % TAU + TAU) % TAU - Math.PI; ax = clamp(-d2 * 3, -1, 1); } } }
   return [ax, ay];
 }
 
