@@ -74,8 +74,8 @@ const KEYC = [[.3, .95, 1], [.85, .45, 1], [1, .8, .2]], KEYN = ['cyan', 'violet
 let rs = 1; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647, rr = (a, b) => a + (b - a) * rnd();
 let D = DIVES[0];
 // ------------------------------------------------------------------ Tide Run state (shapes fixed in lt_features/tiderun_contract.md)
-var RUN = { on: 0, light: 90, lightMax: 120, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: 0, runs: 0,
-  grace: 0, rings: 0, first: 0, dusk: 0, shown: 90, gain: 0, gainT: 0, res: null };  // extras: grace (Last light s left), rings (cash-ins), first (run 1 ever), shown (the sun gauge, eased)
+var RUN = { on: 0, light: 70, lightMax: 120, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: 0, runs: 0,
+  grace: 0, rings: 0, first: 0, dusk: 0, shown: 70, gain: 0, gainT: 0, res: null };  // extras: grace (Last light s left), rings (cash-ins), first (run 1 ever), shown (the sun gauge, eased)
 var MOD = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0, windTail: 5, restLight: 1 };  // gift knobs (runmeta.js writes them; windTail, restLight are its perks); ls.js reads them at the existing knob sites, only when D.run
 const MOD0 = Object.assign({}, MOD);  // the defaults, restored at every run start
 // ?nolightloss (and ?auto unless ?lightloss): the sun never sets, so autopilot recordings keep going; ?auto&lightloss measures real runs
@@ -85,10 +85,10 @@ const NOLL = Q.has('nolightloss') || (AUTO && !Q.has('lightloss'));
 // player gets a fair last chance; each zone (a full beat cycle) drains 20% faster. Hazards take fish, darkness takes light: cuts cost no light.
 // Every light constant lives here (the verifier's light_sim.mjs re-simulates from this table; keys follow its CONTRACT names):
 //   start/cap: starting and maximum light (s); refill = clamp(refA + refB·tail, refMin, refMax) × gold on gold (×4 grotto) rings × restLight (perk) on rest beats;
-//   graze: s per graze; drainZ: extra drain per zone; first: drain factor for run 1 ever (which also holds the sun until its first cash-in);
+//   graze: s per graze; drainZ: extra drain per zone; first: drain factor for run 1 ever; hold: run 1 ever holds the sun until its first cash-in or this many s;
 //   rest, dusk: drain factors on rest beats and below duskAt s; swTail/swT: "Last light" needs a tail this long and gives this many s;
 //   lpcMax, drainMin, perFishMax: caps on the stacked gift multipliers (MOD.lightPerCash, MOD.drain, MOD.perFish)
-const LIGHT = { start: 90, cap: 120, refA: 2, refB: .6, refMin: 4, refMax: 25, gold: 2, graze: 1, cut: 0, base: 1, drainZ: .2, first: .8, rest: .5, dusk: .7, duskAt: 15, swTail: 5, swT: 8,
+const LIGHT = { start: 70, cap: 120, refA: 2, refB: .5, refMin: 4, refMax: 25, gold: 2, graze: 1, cut: 0, base: 1, drainZ: .25, first: 1, hold: 15, rest: .5, dusk: .7, duskAt: 15, swTail: 5, swT: 8,
   lpcMax: 1.2, drainMin: .85, perFishMax: 1.15 };
 function lightGain(n, m, mod, rest) { return clamp(LIGHT.refA + LIGHT.refB * n, LIGHT.refMin, LIGHT.refMax) * Math.min(mod.lightPerCash, LIGHT.lpcMax) * (m >= 2 ? LIGHT.gold : 1) * (rest ? mod.restLight || 1 : 1); }
 function lightDrain(light, zone, beat, hazMul, firstRun, mod) { return LIGHT.base * Math.max(mod.drain, LIGHT.drainMin) * (1 + LIGHT.drainZ * (zone - 1)) * hazMul * (beat === 'rest' || beat === 'rest2' ? LIGHT.rest : 1) * (light < LIGHT.duskAt ? LIGHT.dusk : 1) * (firstRun ? LIGHT.first : 1); }
@@ -797,18 +797,19 @@ function runLight(dt) { RUN.t += dt; RUN.dist = G.dist; runBeat(dt); RUN.gainT =
   if (RUN.giftAt && G.t >= RUN.giftAt) { RUN.giftAt = 0; runGift(); if (G.st !== 'play') return; }
   if (RUN.wr) { const R = RUN.wr, w = WHL[0]; if (!R.gone) { if (!w.on) { if (R.it) { itemOff(R.it); R.it.used = 1; } RUN.wr = null; } else { R.x = w.x; R.z = w.z; R.nx = Math.sin(w.h); R.nz = Math.cos(w.h); ringKeep(R, w.y + 5.5); if (R.it) { R.it.x = R.x; R.it.z = R.z; } } } }
   if (RUN.grace > 0) { if (RUN.light > 0) RUN.grace = 0; else { RUN.grace -= dt; if (RUN.grace <= 0) return runOver('light'); } }
-  else if (!(RUN.first && !RUN.cashN)) {  // run 1 ever: the sun holds until the first cash-in
+  else if (!(RUN.first && !RUN.cashN && RUN.t < LIGHT.hold)) {  // run 1 ever: the sun holds until the first cash-in or LIGHT.hold s
     RUN.light -= lightDrain(RUN.light, RUN.zone, RUN.beat, HAZ && HAZ.lightMul ? HAZ.lightMul() : 1, RUN.first, MOD) * dt; if (NOLL) RUN.light = Math.max(RUN.light, 20);
     if (RUN.light <= 0) { RUN.light = 0; if (!RUN.second && G.n >= (MOD.windTail || LIGHT.swTail)) lastLight(); else return runOver('light'); } }
   RUN.light = Math.min(RUN.light, RUN.lightMax); RUN.shown += (RUN.light - RUN.shown) * Math.min(1, dt * 2.5);
   const dk = RUN.light < LIGHT.duskAt; if (dk && !RUN.dusk) { RUN.dusk = 1; if (!RUN.grace) hint('Dusk: your shoal is the lantern now. Fly it through a ring to lift the sun.', 5); } else if (!dk && RUN.light > LIGHT.duskAt + 3) RUN.dusk = 0; }
 // "Last light!": once per run, when the sun touches the horizon with a shoal of MOD.windTail+ (5, or 3 with the perk), LIGHT.swT seconds to cash in. A ring in reach is
-// guaranteed: the nearest one ahead is flagged, or a new one goes 100-120 m down the road (straight ahead without the road)
+// guaranteed: the nearest one ahead in reach is flagged, or a new one goes min(110, 0.7·v·swT) m down the road (straight ahead without the road)
 function lastLight() { RUN.second = 1; RUN.grace = LIGHT.swT; RUN.dusk = 1; RE('second'); pop('LAST LIGHT!', '#ffb86a', 1); SFX.pearl(0); hint('Last light! ' + LIGHT.swT + ' seconds: fly your shoal through a ring.', 4, 1);
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw); let best = null, bd = 1e9;
-  for (const R of RINGS) { if (R.gone || R.off || R.m === 4) continue; const dx = R.x - G.x, dz = R.z - G.z, d = Math.hypot(dx, dz); if (d < 125 && (dx * fx + dz * fz) / (d || 1) > .3 && d < bd) { bd = d; best = R; } }
+  const reach = .7 * G.v * LIGHT.swT;  // what the current speed covers in the grace time, with a margin for steering
+  for (const R of RINGS) { if (R.gone || R.off || R.m === 4) continue; const dx = R.x - G.x, dz = R.z - G.z, d = Math.hypot(dx, dz); if (d < Math.min(125, reach + 10) && (dx * fx + dz * fz) / (d || 1) > .3 && d < bd) { bd = d; best = R; } }
   if (best) { best.last = 1; return; }
-  for (const d of [110, 100, 120, 90, 130]) { let px = G.x + fx * d, pz = G.z + fz * d, py = G.y; if (ROAD && ROAD.ahead) { const P = ROAD.ahead(G.x, G.z, d); if (P) { px = P.x; pz = P.z; if (P.y != null) py = P.y; } }
+  const d0 = Math.min(110, reach); for (const d of [d0, d0 * .9, d0 * .8, d0 * .7]) { let px = G.x + fx * d, pz = G.z + fz * d, py = G.y; if (ROAD && ROAD.ahead) { const P = ROAD.ahead(G.x, G.z, d); if (P) { px = P.x; pz = P.z; if (P.y != null) py = P.y; } }
     const l = Math.hypot(px - G.x, pz - G.z) || 1, nx = (px - G.x) / l, nz = (pz - G.z) / l, rad = 5 * MOD.ringRad;
     for (const dy of [0, 3, -3, 6, -6, 9]) { const y = Math.min(py + dy, -11); if (!ringClear(px, y, pz, nx, nz, rad)) continue; if (RINGS.length >= NR - 1) dropFarRing(); const r0 = RINGS.length; RINGS.push({ x: px, y, z: pz, nx, ny: 0, nz, rad, m: 1, last: 1 }); runAdopt(nW, r0); return; } } }
 // the near miss, only when it truly happened: the shoal within 60 m of a ring, or the score within 15% of the best run
@@ -1362,10 +1363,10 @@ let a=ent[${HZB}u+ii*2u];let b=ent[${HZB}u+ii*2u+1u];var o:EO;if(a.w<=0.){return
 if(b.w>=14.){var d=b.xyz;if(dot(d,d)<1e-4){d=vec3f(0.,0.,1.);}d=normalize(d);let vw=normalize(a.xyz-u.cam.xyz);var sd=cross(d,vw);if(dot(sd,sd)<1e-4){sd=u.rgt.xyz;}sd=normalize(sd);o.cp=u.vp*vec4f(a.xyz+d*c.x*a.w+sd*c.y*max(a.w*.06,.12),1.);return o;}
 o.cp=u.vp*vec4f(a.xyz+(u.rgt.xyz*c.x+u.upv.xyz*c.y)*a.w,1.);return o;}
 @fragment fn fsHz(i:EO)->@location(0) vec4f{let k=i.col.w;let p=i.uv;let r=length(p);let t=u.cam.w;let dist=distance(i.wp,u.cam.xyz);let T=exp(-SV*dist*.15);let hud=smoothstep(70.,130.,i.cp.y);let win=1.-smoothstep(.8,1.,r);
-if(k>=14.){let al=exp(-p.y*p.y*6.)*(1.-p.x*p.x)*(.6+.4*sin(p.x*9.-t*6.));return vec4f(vec3f(.55,.9,1.)*al*.45*T*hud,0.);}
-if(k>=13.){let tw=.55+.45*sin(t*7.+i.wp.x*3.+i.wp.z*2.);let spk=pow(max(1.-abs(p.x)*abs(p.y)*22.,0.),5.)*win;return vec4f(vec3f(.8,.42,1.)*(spk*1.4+exp(-r*r*10.)*.9)*tw*T*hud,0.);}
-if(k>=12.){let pu=.5+.5*sin(t*7.);let rg=abs(r-.55-.15*pu);return vec4f(vec3f(1.,.66,.18)*(exp(-r*r*4.)*.55+exp(-rg*rg*90.)*.9)*(.55+.45*pu)*win*T*hud,0.);}
-if(k>=11.){let wob=.85+.1*sin(atan2(p.y,p.x)*5.+t*.8)+.05*sin(atan2(p.y,p.x)*9.-t*1.3);let al=(1.-smoothstep(.35*wob,wob,r))*.82*exp(-SV.g*dist*.05)*hud;return vec4f(vec3f(.012,.008,.03)*al,al);}
+if(k>13.5){let al=exp(-p.y*p.y*6.)*(1.-p.x*p.x)*(.6+.4*sin(p.x*9.-t*6.));return vec4f(vec3f(.55,.9,1.)*al*.45*T*hud,0.);}
+if(k>12.5){let tw=.55+.45*sin(t*7.+i.wp.x*3.+i.wp.z*2.);let spk=pow(max(1.-abs(p.x)*abs(p.y)*22.,0.),5.)*win;return vec4f(vec3f(.8,.42,1.)*(spk*1.4+exp(-r*r*10.)*.9)*tw*T*hud,0.);}
+if(k>11.5){let pu=.5+.5*sin(t*7.);let rg=abs(r-.55-.15*pu);return vec4f(vec3f(1.,.66,.18)*(exp(-r*r*4.)*.55+exp(-rg*rg*90.)*.9)*(.55+.45*pu)*win*T*hud,0.);}
+if(k>10.5){let wob=.85+.1*sin(atan2(p.y,p.x)*5.+t*.8)+.05*sin(atan2(p.y,p.x)*9.-t*1.3);let al=(1.-smoothstep(.35*wob,wob,r))*.82*exp(-SV.g*dist*.05)*hud;return vec4f(vec3f(.012,.008,.03)*al,al);}
 let rim=abs(r-.78);return vec4f(vec3f(.6,.92,1.)*(exp(-rim*rim*120.)*.8+exp(-length(p-vec2f(-.3,.35))*length(p-vec2f(-.3,.35))*60.)*.9)*win*T*hud,0.);}
 `;
 let P = null, entB = null, gE = null;
@@ -1401,11 +1402,12 @@ function fillEnt() {
   { let di = 0; if (act) for (const gt of GROT) { const op = gt.open ? (gt.openT != null ? (G.t - gt.openT) / 1.8 : 9) : 0; if (op >= 1 || gt.lock === 0 || gt.lock === 3) continue; for (const [mi, oi, mk] of [[1, 0, 0], [4, 5, 1]]) { if (di >= ND) break; const M = gt.mouths && gt.mouths[mk], m = M ? M.p : gt.pts[mi], o = gt.pts[oi], dx = M ? -M.n[0] : o[0] - m[0], dz = M ? -M.n[2] : o[2] - m[2], l = Math.hypot(dx, dz) || 1, e = (DB + di * 2) * 4, off = M ? 0 : 1.5;
       ENT[e] = m[0] + dx / l * off; ENT[e + 1] = m[1]; ENT[e + 2] = m[2] + dz / l * off; ENT[e + 3] = M ? M.r : gt.dr || 9.5; ENT[e + 4] = dx / l; ENT[e + 5] = op; ENT[e + 6] = dz / l; ENT[e + 7] = gt.lock === 2 ? 1 : (G.cyan ? 2.5 : 2); di++; } }
     for (; di < ND; di++) ENT[(DB + di * 2) * 4 + 7] = 0; }
-  for (let r = 0; r < NR - 1; r++) { const e = (RI0 + r * 2) * 4, R = act ? RINGS[r] : null; if (!R || R.off) { ENT[e + 7] = 0; continue; } ENT[e] = R.x; ENT[e + 1] = R.y; ENT[e + 2] = R.z; ENT[e + 3] = R.rad; ENT[e + 4] = R.nx; ENT[e + 5] = R.gone ? Math.min(1, (G.t - R.gone) / 1.2) : 0; ENT[e + 6] = R.nz; ENT[e + 7] = R.gone && G.t - R.gone > 1.2 ? 0 : R.m + (R.on ? .5 : 0); }
+  const vis = act && D.run && RUNMETA && RUNMETA.visual ? RUNMETA.visual() : null, pull = vis ? vis.ringPull || 0 : 0, cglow = vis ? vis.catchGlow || 0 : 0;  // gifts made visible
+  for (let r = 0; r < NR - 1; r++) { const e = (RI0 + r * 2) * 4, R = act ? RINGS[r] : null; if (!R || R.off) { ENT[e + 7] = 0; continue; } ENT[e] = R.x; ENT[e + 1] = R.y; ENT[e + 2] = R.z; ENT[e + 3] = R.rad * (1 + .07 * pull * Math.sin(G.wt * 5 + r)); ENT[e + 4] = R.nx; ENT[e + 5] = R.gone ? Math.min(1, (G.t - R.gone) / 1.2) : 0; ENT[e + 6] = R.nz; ENT[e + 7] = R.gone && G.t - R.gone > 1.2 ? 0 : R.m + (R.on ? .5 : 0); }
   { const e = (RI0 + (NR - 1) * 2) * 4; if (false) { lane(G.x, G.z, LN); const fy = floorAt(LN[2]); ENT[e] = G.x; ENT[e + 1] = Math.max(fy + .4, G.y - 30); ENT[e + 2] = G.z; ENT[e + 3] = 1.3; ENT[e + 4] = 0; ENT[e + 5] = 1; ENT[e + 6] = 0; ENT[e + 7] = 4; } else ENT[e + 7] = 0; }
   for (let j = 0; j < MAXJ; j++) { const e = (JB + j * 2) * 4, J = act ? JEL[j] : null; if (!J) { ENT[e + 7] = 0; continue; } ENT[e] = J.x; ENT[e + 1] = J.y; ENT[e + 2] = J.z; ENT[e + 3] = j; ENT[e + 4] = .55; ENT[e + 5] = .2; ENT[e + 6] = 1; ENT[e + 7] = 1.3; }
   const h = HB * 4; // shoal glow: a soft light that grows with the tail
-  if (act && G.n > 0) { const mid = Math.min(G.n - 1, G.n >> 1) * 3; ENT[h] = TF[mid]; ENT[h + 1] = TF[mid + 1]; ENT[h + 2] = TF[mid + 2]; const lan = D.run && RUN.dusk ? 1.5 : 1; ENT[h + 3] = (3 + Math.sqrt(G.n) * 1.4) * lan; ENT[h + 4] = 1; ENT[h + 5] = .6; ENT[h + 6] = .25; ENT[h + 7] = (.05 + Math.min(G.n, 40) * .006) * lan * lan; } else ENT[h + 3] = 0;  // at dusk the shoal is the lantern
+  if (act && G.n > 0) { const mid = Math.min(G.n - 1, G.n >> 1) * 3; ENT[h] = TF[mid]; ENT[h + 1] = TF[mid + 1]; ENT[h + 2] = TF[mid + 2]; const lan = (D.run && RUN.dusk ? 1.5 : 1) * (1 + .5 * cglow); ENT[h + 3] = (3 + Math.sqrt(G.n) * 1.4) * lan; ENT[h + 4] = 1; ENT[h + 5] = .6; ENT[h + 6] = .25; ENT[h + 7] = (.05 + Math.min(G.n, 40) * .006) * lan * lan; } else ENT[h + 3] = 0;  // at dusk the shoal is the lantern
 }
 
 // ------------------------------------------------------------------ hooks for the renderer
@@ -1474,7 +1476,7 @@ window.__GAME = {
     UF[124] = G.flapPh; UF[125] = G.flapA; UF[126] = clamp(G.turn * .45, -.5, .5); UF[127] = G.flareK;
     if (D.run) { const dk = G.st === 'runover' ? .5 : RUN.on ? .55 + .45 * clamp(RUN.light / LIGHT.duskAt, 0, 1) : 1; UF[74] *= dk; UF[128] *= dk; }  // dusk: the light under 15 s, night once the sun has set
   },
-  draw(r) { if (!P) return; r.setBindGroup(1, gE); r.setPipeline(P.dr); r.draw(32 * 16 * 6, ND); r.setPipeline(P.vl); r.draw(32 * 16 * 6, ND); r.setPipeline(P.ha); r.draw(6); r.setPipeline(P.ri); r.draw(48 * 8 * 6, NR); r.setPipeline(P.je); r.draw((10 * 24 + 12 * 10 + 4 * 12) * 6, MAXJ); r.setPipeline(P.fi); r.draw(6, NFI); if (P.hz && D.run && HAZ) { r.setPipeline(P.hz); r.draw(6, MAXH); } }
+  draw(r) { if (!P) return; r.setBindGroup(1, gE); r.setPipeline(P.dr); r.draw(32 * 16 * 6, ND); r.setPipeline(P.vl); r.draw(32 * 16 * 6, ND); r.setPipeline(P.ha); r.draw(6); r.setPipeline(P.ri); r.draw(48 * 8 * 6, NR); r.setPipeline(P.je); r.draw((10 * 24 + 12 * 10 + 4 * 12) * 6, MAXJ); r.setPipeline(P.fi); r.draw(6, NFI); if (P.hz && D.run && HAZ && (G.st === 'play' || G.st === 'pause' || G.st === 'gift' || G.st === 'runover')) { r.setPipeline(P.hz); r.draw(6, MAXH); } },  // hazard sprites only while a run is on screen (fillEnt also zeroes the block outside it)
 };
 /*ROAD*/
 /*HAZ*/
