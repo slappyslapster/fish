@@ -8,7 +8,7 @@ const LS = { get(k, d) { try { const v = localStorage.getItem('cs_' + k); return
 const Q = new URLSearchParams(location.search);
 const AUTO = Q.has('auto'), SPEED = Math.max(.25, Math.min(16, +(Q.get('speed') || 1)));
 let TOUCH = matchMedia('(pointer:coarse)').matches || Q.has('touch');  // a first guess; on CrazyGames the SDK's device type replaces it (setTouch)
-const ST = Object.assign({ q: 0, music: .7, sfx: .8, sens: 1, inv: 0, gs: 1, ft: 0, free: 1, tc: 0 }, LS.get('set', {}));
+const ST = Object.assign({ q: 0, music: .7, sfx: .8, sens: 1, inv: 0, gs: 1, ft: 0, free: 1, tc: 0, mc: 0 }, LS.get('set', {}));  // mc: 1 = capture the mouse (pointer lock); 0 = point to steer (the default since the retention pass)
 // High keeps full resolution and plant density but Medium's chunk size: at lod 1 the seabed wanted ~240 chunks for the renderer's 160 slots,
 // so patches of terrain (and cave walls) were never built
 const QP = [{ lod: 2, dens: 1.55, scale: .6, parts: 12000 }, { lod: 1.5, dens: 1.2, scale: .8, parts: 20000 }, { lod: 1.5, dens: 1, scale: 1, parts: 30000 }];
@@ -28,6 +28,15 @@ function cg(f, ...a) { if (CG.dead) return; if (!CG.sdk) { if (CG.q.length < 64)
       const q = CG.q.splice(0); for (const [f, a] of q) cg(f, ...a); cgProgress(); metaCloud(); }).catch(off); };
   cg('loadingStart');  // the game starts loading now (shaders, the first seabed); loadingStop once the menu is usable
   if (window.CrazyGames && window.CrazyGames.SDK) go(); else { const e = document.createElement('script'); e.src = 'https://sdk.crazygames.com/crazygames-sdk-v3.js'; e.async = true; e.onload = go; e.onerror = off; document.head.appendChild(e); } })();
+// anonymous counters (tools/stats.php or tools/stats_worker.js): one 'boot' per page load and one 'nogpu' with the reason, browser and OS
+// family only (no IDs, no cookies). Off until STATS_URL is set to the hosted endpoint; never sent with ?debug
+const STATS_URL = '';
+function beacon(e, r = '') { if (!STATS_URL || Q.has('debug')) return; try { const ua = navigator.userAgent,
+    b = /Edg\//.test(ua) ? 'edge' : /OPR\//.test(ua) ? 'opera' : /SamsungBrowser/.test(ua) ? 'samsung' : /Firefox\//.test(ua) ? 'firefox' : /Chrome\//.test(ua) ? 'chrome' : /Safari\//.test(ua) ? 'safari' : 'other',
+    o = /Android/.test(ua) ? 'android' : /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios' : /Windows/.test(ua) ? 'windows' : /CrOS/.test(ua) ? 'chromeos' : /Mac OS X/.test(ua) ? 'mac' : /Linux/.test(ua) ? 'linux' : 'other',
+    u = STATS_URL + (STATS_URL.includes('?') ? '&' : '?') + 'e=' + e + '&r=' + encodeURIComponent(r) + '&b=' + b + '&o=' + o;
+  if (!(navigator.sendBeacon && navigator.sendBeacon(u))) fetch(u, { mode: 'no-cors', keepalive: true }).catch(() => {}); } catch (x) {} }
+beacon('boot');
 // gameplayStart while the player is actually swimming; gameplayStop on every break (intro card, pause, end card, menus, loading)
 function cgTick() { const p = G.st === 'play'; if (p !== CG.play) { CG.play = p; cg(p ? 'gameplayStart' : 'gameplayStop'); } }
 // completion: the three dives, each worth a third, split evenly between its pearls, rings and secrets; 100 only when every dive is complete
@@ -36,7 +45,7 @@ function cgProgress() { let t = 0; for (let i = 0; i < 3; i++) { const L = DIVES
 const saveProg = () => { LS.set('prog', PROG); cgProgress(); };
 const PROG = Object.assign({ best: [0, 0, 0, 0, 0], pearls: [0, 0, 0, 0, 0], secrets: [0, 0, 0, 0, 0], rings: [0, 0, 0, 0, 0], rtot: [0, 0, 0, 0, 0], tut: 0 }, LS.get('prog', {})); if (!PROG.secrets) PROG.secrets = [0, 0, 0, 0, 0]; if (!PROG.rings) PROG.rings = [0, 0, 0, 0, 0]; if (!PROG.rtot) PROG.rtot = [0, 0, 0, 0, 0]; PROG.unlocked = 5;  // every dive is open from the start
 // a dive is complete when all three pearls (score targets), every ring and every secret pearl have been earned (best run of each)
-const ringsDone = () => RINGS.reduce((n, R) => n + (R.gone && !R.bonus ? 1 : 0), 0);
+const ringsDone = () => RINGS.reduce((n, R) => n + (R.gone && !R.bonus && !R.starter ? 1 : 0), 0);
 const diveDone = i => PROG.pearls[i] >= 3 && PROG.rtot[i] > 0 && PROG.rings[i] >= PROG.rtot[i] && (PROG.secrets[i] || 0) >= DIVES[i].locks.length;
 const nextDive = () => { const i = PROG.pearls.slice(0, 3).findIndex(p => p === 0); return i < 0 ? 0 : i; };
 const TAU = Math.PI * 2, clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -585,7 +594,7 @@ async function startDive(i) { endlessSubmit(); if (NOGPU) return;
     const g = buildGMAP(i); const r = await A.regen(g, 0, 0); A.hS = r.hS; A.SDG = r.SDG; worldDive = i; worldFull = true; G.regenning = 0; cg('loadingStop'); } else buildDive(i);
   D = DIVES[i];
   populate(); G.rTot = RINGS.length; G.bonusNext = 0; G.bonusTold = 0; G.bonusOn = 0; if (!D.free) { PROG.rtot[G.di] = RINGS.length; PROG.rings[G.di] = Math.min(PROG.rings[G.di] || 0, RINGS.length); PROG.secrets[G.di] = Math.min(PROG.secrets[G.di] || 0, GROT.length); saveProg(); } G.rDone = 0; G.cplTold = diveDone(G.di); for (const gt of GROT) { gt.open = gt.lock === 0 || gt.lock === 3; gt.seen = 0; gt.pearl = !D.free; } for (const L of LMK) L.told = 0; TT.fill(0); G.secrets = 0;
-  G.x = 0; G.z = 0; G.y = Math.min(-10, topY(0, 0) + 12); G.yaw = openHeading(0, G.y, 0, rnd() * TAU); G.vy = 0; drawMapBase(); if (D.free) { whaleSpawn(WHL[0], true); whaleSpawn(WHL[1], true); MG.on = 0; MG.cd = 25; MNT.forEach(m => m.on = 0); }
+  G.x = 0; G.z = 0; G.y = Math.min(-10, topY(0, 0) + 12); G.yaw = openHeading(0, G.y, 0, rnd() * TAU); G.vy = 0; G.starter = !D.free && !PROG.fd ? starterRun() : 0; drawMapBase(); if (D.free) { whaleSpawn(WHL[0], true); whaleSpawn(WHL[1], true); MG.on = 0; MG.cd = 25; MNT.forEach(m => m.on = 0); }
   swimStart(); G.hsDone = 0;
   G.n = 0; G.whth = 0; G.cutEv = 0; G.cutCd = 0; G.warn = 0; G.streak = 0; G.graze = 99; G.grazeCd = 0; G.grazes = 0; G.score = 0; G.cuts = 0; G.cash = 0; G.biggest = 0; G.pearls = 0; G.t = 0; G.v = 12; G.flare = 0; G.stun = 0; G.hurtT = 0; G.warned = 0; G.dist = 0; nL = 0; G.whth = 0;
   for (let k = 0; k < nW; k++) WS[k] = 0;
@@ -597,8 +606,21 @@ async function startDive(i) { endlessSubmit(); if (NOGPU) return;
   // until the renderer has built the terrain round the swimmer (so nothing pops in, and no cave is entered before its walls exist)
   G.st = 'intro'; G.goT = performance.now(); G.goOk = 0; G.goSnap = null; scr('#load'); $('#ldt').textContent = 'Shaping ' + (D.free ? SEA_NAME : D.n) + '…';
 }
-function goPlay() { G.goT = 0; scr(null); G.st = 'play'; G.aimY = G.yaw; G.aimP = 0; G.aimT = 0; G.startT = performance.now();
+function goPlay() { G.goT = 0; scr(null); G.st = 'play'; G.aimY = G.yaw; G.aimP = 0; G.aimT = 0; G.idle = 0; G.assist = 0; G.startT = performance.now(); CUR.t = -1e9; curStyle();
   if (D.free) hint(SEA_NAME + ': a new sea every day. No clock: just swim and explore.', 6); else tutStart(); }
+// a new player's first dive (PROG.fd unset): a straight line of fish from the spawn into a gold ring ~150 m ahead, so the first
+// cash-in lands within ~15 s even hands-off. Tries a few headings near the open one; returns 1 when placed
+function starterRun() { const y0 = G.y;
+  for (const da of [0, .2, -.2, .4, -.4, .7, -.7]) { const a = G.yaw + da, fx = Math.sin(a), fz = Math.cos(a);
+    for (const d of [140, 120, 160, 100]) { const rx = fx * d, rz = fz * d; let ry = null;
+      for (const dy of [0, 2.5, -2.5, 5, -5, 7.5]) { const y = Math.min(y0 + dy, -11); if (ringClear(rx, y, rz, fx, fz, 5)) { ry = y; break; } }
+      if (ry == null) continue; let ok = true;
+      for (let t = 8; t < d - 6 && ok; t += 3) { const u = t / d, x = fx * t, z = fz * t, y = y0 + (ry - y0) * u; if (sdf(x, y, z) < 3 || hardDist(x, y, z) < 3 || topY(x, z) > y - 2) ok = false; }
+      if (!ok) continue;
+      G.yaw = a; RINGS.push({ x: rx, y: ry, z: rz, nx: fx, ny: 0, nz: fz, rad: 5, m: 2, starter: 1 });
+      const N = 18; for (let k = 0; k < N; k++) { const t = 12 + (d - 22) * k / (N - 1), u = t / d; addFish(fx * t, y0 + (ry - y0) * u, fz * t); }
+      return 1; } }
+  return 0; }
 // called every frame while the start is held: ready once two fresh renderer reports show nothing missing and nothing queued (5 s cap)
 function goTick() { const el = performance.now() - G.goT, f = A && A.perf ? A.perf() : null;
   if (f && f !== G.goSnap && el > 300) { G.goSnap = f; const ok = f.want - f.chunks <= 1 && f.pend.every(x => !x); G.goOk = ok ? G.goOk + 1 : 0; }
@@ -617,11 +639,14 @@ function checkComplete() { if (D.free || G.cplTold) return; const i = G.di, T = 
 function finish() {
   G.st = 'end'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); hint('', 0); const T = D.T, pearls = G.score >= T[2] ? 3 : G.score >= T[1] ? 2 : G.score >= T[0] ? 1 : 0, win = pearls > 0, i = G.di;
   if (win) { PROG.pearls[i] = Math.max(PROG.pearls[i], pearls); SFX.win(); } else SFX.lose();
-  const nb = G.score > PROG.best[i]; PROG.best[i] = Math.max(PROG.best[i], G.score); PROG.secrets[i] = Math.max(PROG.secrets[i] || 0, G.secrets); PROG.rings[i] = Math.max(PROG.rings[i] || 0, G.rDone); saveProg(); const cpl = diveDone(i); const mx = metaFinish(pearls);
+  const firstDive = !PROG.fd; PROG.fd = 1; const nb = G.score > PROG.best[i]; PROG.best[i] = Math.max(PROG.best[i], G.score); PROG.secrets[i] = Math.max(PROG.secrets[i] || 0, G.secrets); PROG.rings[i] = Math.max(PROG.rings[i] || 0, G.rDone); saveProg(); const cpl = diveDone(i); const mx = metaFinish(pearls);
   const stats = `<div class=sbig>${G.score}${nb && G.score ? '<span class=nb>NEW BEST</span>' : ''}</div><div class=tiles><div><b>${G.cash}</b>cash-ins</div><div><b>${G.biggest}</b>longest tail</div><div><b>${G.grazes}</b>grazes</div><div><b>${G.cuts}</b>cuts</div><div><b>${G.rDone}/${G.rTot}</b>rings</div><div><b>${G.secrets}/${GROT.length}</b>secrets</div></div>` + mx + (cpl ? '<p class=cpl><b>✦ Dive complete</b>: all three pearls, every ring and every secret.</p>' : `<p class=todo>To complete this dive: ${[PROG.pearls[i] < 3 ? 'all three pearls' : '', PROG.rings[i] < G.rTot ? 'fill every ring (best ' + PROG.rings[i] + '/' + G.rTot + ')' : '', (PROG.secrets[i] || 0) < GROT.length ? 'find every secret (best ' + (PROG.secrets[i] || 0) + '/' + GROT.length + ')' : ''].filter(Boolean).join(' · ')}</p>`);
-  if (win) card(i === 2 ? 'The whale sings with you' : 'Sunset', stats + (i === 2 ? '<p>All three dives done. Chase three pearls everywhere, or take a Free Swim.</p>' : ''), '◆'.repeat(pearls) + '◇'.repeat(3 - pearls),
-    i < 2 ? [['Next dive', () => startDive(i + 1)], ['Retry', () => startDive(i)], ['Main menu', menu]] : [['Retry', () => startDive(i)], ['Main menu', menu]]);
-  else card('The sun has set', stats + `<p>You needed <b>${T[0]}</b>. Payouts grow fast with tail length: one 40-fish cash-in (820) is worth more than ten 8-fish ones (360). Skip a ring to keep growing.</p>`, '', [['Try again', () => startDive(i)], ['Main menu', menu]]);
+  // no dead end: after a pass the next dive starts by itself in 5 s (cancellable); after a fail "Try again" is the focused first button;
+  // Endless (no clock) is always offered as the long-session way to keep swimming, right after the first dive too
+  const ei = DIVES.findIndex(d => d.free), endB = [firstDive ? 'Keep swimming in Endless' : 'Endless: ' + SEA_NAME.replace(/^The /, ''), () => startDive(ei)], tmw = tomorrowHTML();
+  if (win) card(i === 2 ? 'The whale sings with you' : 'Sunset', stats + (i === 2 ? '<p>All three dives done. Chase three pearls everywhere, or swim on in Endless.</p>' : '') + tmw, '◆'.repeat(pearls) + '◇'.repeat(3 - pearls),
+    i < 2 ? [['Next dive', () => startDive(i + 1)], endB, ['Retry', () => startDive(i)], ['Main menu', menu]] : [endB, ['Retry', () => startDive(i)], ['Main menu', menu]], 5);
+  else card('The sun has set', stats + `<p>You needed <b>${T[0]}</b>. Payouts grow fast with tail length: one 40-fish cash-in (820) is worth more than ten 8-fish ones (360). Skip a ring to keep growing.</p>` + tmw, '', [['Try again', () => startDive(i)], endB, ['Main menu', menu]]);
 }
 const fmt = s => { s = Math.max(0, Math.ceil(s)); return ((s / 60) | 0) + ':' + String(s % 60).padStart(2, '0'); };
 
@@ -629,7 +654,7 @@ const fmt = s => { s = Math.max(0, Math.ceil(s)); return ((s / 60) | 0) + ':' + 
 let hintT = 0, tut = 0;
 let hintEnd = 0; function hint(t, d) { const h = $('#hint'); if (!t) { h.style.opacity = 0; hintT = 0; return; } h.textContent = t; h.style.opacity = 1; hintT = d; hintEnd = performance.now() + d * 1000; }
 function tutStart() { tut = G.di === 0 && !PROG.tutDone ? 1 : 64 | 128 | 256 | 5; if (G.di === 0) { PROG.tutDone = 1; saveProg(); }
-  if ((tut & 63) === 1) hint(TOUCH ? (ST.tc === 1 ? 'Use the stick on the left to steer.' : 'Drag anywhere to steer.') + ' Swim into the glowing fish.' : 'Steer with the mouse (click first) or WASD. Swim into the glowing fish.', 7);
+  if ((tut & 63) === 1) hint((TOUCH ? (ST.tc === 1 ? 'Use the stick on the left to steer.' : 'Drag anywhere to steer.') : ST.mc ? 'Click, then steer with the mouse or WASD.' : 'Point the mouse where you want to swim, or use WASD.') + (G.starter ? ' Follow the glowing fish into the gold ring ahead!' : ' Swim into the glowing fish.'), 7);
   else if (G.di === 1) { hint('First pearl at ' + D.T[0] + '. ' + (ST.ft ? 'Tap' : 'Hold') + ' HOVER (' + (TOUCH ? 'button' : 'Space') + ') for tight turns.', 6); $('#bflare').classList.add('pulse'); setTimeout(() => $('#bflare').classList.remove('pulse'), 8000); }
   else hint((G.di + 1) + '. ' + D.n + ': first pearl at ' + D.T[0] + ' points.', 5); }
 function tutEvent(e) { if (D.free) return;
@@ -675,11 +700,20 @@ addEventListener('pointermove', e => {
   if (e.pointerId === joyId) { let dx = (e.clientX - jx0) / 50, dy = (e.clientY - jy0) / 50; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } joyX = dx; joyY = -dy; knob.style.transform = `translate(${dx * 36}px,${dy * 36}px)`; }
   else if (e.pointerId === glId) { aim(e.clientX - gx0, e.clientY - gy0, .006); gx0 = e.clientX; gy0 = e.clientY; }
   else if (!TOUCH && A && document.pointerLockElement === A.cv) { if (performance.now() - lockT > 150 && Math.abs(e.movementX) < 200 && Math.abs(e.movementY) < 200) aim(e.movementX, e.movementY, .0028); }  // skip the bogus jump browsers report right after capture
-  else if (!TOUCH && mouseDown && A && !e.target.closest('button,select,input,label,.scr')) aim(e.movementX, e.movementY, .004); });
+  else if (!TOUCH && ST.mc && mouseDown && A && !e.target.closest('button,select,input,label,.scr')) aim(e.movementX, e.movementY, .004);
+  if (!TOUCH && e.pointerType !== 'touch') { const x = clamp(e.clientX / innerWidth * 2 - 1, -1, 1), y = clamp(e.clientY / innerHeight * 2 - 1, -1, 1); if (G.st === 'play' && (x !== CUR.x || y !== CUR.y)) CUR.t = performance.now(); CUR.x = x; CUR.y = y; } });
+// point to steer (desktop default, ST.mc = 0): the swimmer turns toward the cursor, measured from the screen centre, with a small dead zone.
+// It only steers once the mouse has moved during the dive (the cursor left on the PLAY button does nothing), and lets go after 4 s of a still
+// mouse, so a resting hand never circles the swimmer for ever; leaving the page lets go at once
+const CUR = { x: 0, y: 0, t: -1e9 };
+const curOn = () => !ST.mc && !TOUCH && performance.now() - CUR.t < 4000 && !(A && document.pointerLockElement === A.cv);
+const curAx = v => { const a = Math.abs(v), dz = .06; return a < dz ? 0 : Math.sign(v) * Math.min(1, (a - dz) / .42); };
+function curStyle() { if (A && A.cv) A.cv.style.cursor = !ST.mc && !TOUCH && G.st === 'play' ? 'crosshair' : ''; }
+document.documentElement.addEventListener('mouseleave', () => { CUR.t = -1e9; });
 function aim(dx, dy, k) { if (G.st !== 'play') return; G.aimT = 3; G.idle = 0;
   if (!ST.free) { G.tw = clamp(G.tw - dx * k * 22 * ST.sens, -G.Wn + 4, G.Wn - 4); G.ty = clamp(G.ty - dy * k * 22 * ST.sens * (ST.inv ? -1 : 1), G.fln + 1.8, -9); return; } let o = wrapA(G.aimY - G.yaw) - dx * k * ST.sens; G.aimY = G.yaw + clamp(o, -1.4, 1.4); G.aimP = clamp(G.aimP - dy * k * ST.sens * (ST.inv ? -1 : 1), -1, 1); }
 const wrapA = a => ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
-function lockPointer() { if (!TOUCH && performance.now() - lockErrT > 1200 && A && A.cv.requestPointerLock && document.pointerLockElement !== A.cv) { try { const r = A.cv.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
+function lockPointer() { if (ST.mc && !TOUCH && performance.now() - lockErrT > 1200 && A && A.cv.requestPointerLock && document.pointerLockElement !== A.cv) { try { const r = A.cv.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
 let hadLock = 0, lockT = 0, lockErrT = -1e9, lockErrs = 0, lockHint = 0; document.addEventListener('pointerlockchange', () => { if (A && document.pointerLockElement === A.cv) { hadLock = 1; lockT = performance.now(); lockErrs = 0; return; }
   if (hadLock && G.st === 'play' && performance.now() - lockT > 1500) togglePause(); hadLock = 0; });  // Esc while captured pauses; a lock the browser drops at once does not
 document.addEventListener('pointerlockerror', () => { lockErrT = performance.now(); if (++lockErrs >= 3 && !lockHint) { lockHint = 1; hint('Click to capture the mouse again, or hold the left button and drag (or use WASD).', 4); } });
@@ -695,9 +729,15 @@ const fUp = () => { if (ST.ft) return; flareTouch = false; bf.classList.remove('
 // ------------------------------------------------------------------ UI flow
 const scr = id => { for (const s of ['#menu', '#levels', '#how', '#sets', '#card', '#load', '#best', '#achs']) $(s).classList.toggle('hide', s !== id); $('#hud').classList.toggle('dim', !!id); $('#sdb').classList.toggle('hide', id !== '#menu'); if (typeof CV === 'object' && CV) CV.vis = id === '#menu'; const f = id && $(id + ' .back,' + id + ' #mplay'); if (f && !TOUCH) f.focus({ preventScroll: true }); };
 function hudShow(v) { $('#hud').classList.toggle('hide', !v); }
-function card(title, html, stars, btns) {
+let cdT = 0;
+function card(title, html, stars, btns, auto) { clearInterval(cdT);
   scr('#card'); $('#ct').textContent = title; $('#cs').innerHTML = glyph(html); $('#cst').innerHTML = stars ? pearlRow([...stars].filter(c => c === '◆').length, 3, 'big') : '';
-  const cb = $('#cb'); cb.innerHTML = ''; for (const [l, f] of btns) { const b = document.createElement('button'); b.textContent = l; if (!cb.firstChild) b.className = 'gold'; b.onclick = () => { SFX.click(); auInit(); scr(null); f(); }; cb.appendChild(b); }
+  const cb = $('#cb'); cb.innerHTML = ''; for (const [l, f] of btns) { const b = document.createElement('button'); b.textContent = l; if (!cb.firstChild) b.className = 'gold'; b.onclick = () => { clearInterval(cdT); SFX.click(); auInit(); scr(null); f(); }; cb.appendChild(b); }
+  const b0 = cb.firstChild; if (b0 && !TOUCH) b0.focus({ preventScroll: true });
+  // auto-continue: the first button fires after `auto` seconds on the end card (the clock holds while the page is hidden); one tap cancels it
+  if (auto && b0) { let n = auto; const lab = b0.textContent, sp = document.createElement('span'), cn = document.createElement('button'); sp.className = 'cdn'; b0.appendChild(sp); const upd = () => { sp.textContent = 'in ' + n; }; upd();
+    cn.className = 'cnl'; cn.textContent = 'Stay on this screen'; cn.onclick = () => { clearInterval(cdT); SFX.click(); b0.textContent = lab; cn.remove(); }; cb.appendChild(cn);
+    cdT = setInterval(() => { if (G.st !== 'end' || $('#card').classList.contains('hide')) { clearInterval(cdT); return; } if (document.hidden) return; if (--n <= 0) { clearInterval(cdT); b0.click(); } else upd(); }, 1000); }
 }
 function menu() { endlessSubmit(); G.st = 'menu'; metaUI(); hudShow(false); scr('#menu'); const nd = nextDive(); $('#mplays').textContent = (nd > 0 ? 'Continue · ' : 'Dive 1 · ') + DIVES[nd].n; $('#mlevs').textContent = PROG.pearls.slice(0, 3).reduce((a, b) => a + b, 0) + ' / 9 pearls'; if (typeof carShow === 'function') carShow(); }
 function levels() {
@@ -708,8 +748,8 @@ function levels() {
     b.onclick = () => { SFX.click(); auInit(); if (lock) { b.animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], 240); return; } scr(null); startDive(i); }; el.appendChild(b); });
 }
 function togglePause() {
-  if (G.st === 'play') { G.st = 'pause'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); card('Paused', `<p>${D.free ? D.n + ' · ' + SEA_NAME + '' : D.n + ' · ' + G.score + ' points · ' + fmt(DIVE_T - G.t) + ' left'}</p>`, '', [['Resume', () => { G.st = 'play'; lockPointer(); }], ['Settings', () => { scr('#sets'); }], ['Restart dive', () => startDive(G.di)], ['Main menu', menu]]); }
-  else if (G.st === 'pause') { scr(null); G.st = 'play'; lockPointer(); }
+  if (G.st === 'play') { G.st = 'pause'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); curStyle(); card('Paused', `<p>${D.free ? D.n + ' · ' + SEA_NAME + '' : D.n + ' · ' + G.score + ' points · ' + fmt(DIVE_T - G.t) + ' left'}</p>` + goalHTML(), '', [['Resume', () => { G.st = 'play'; lockPointer(); curStyle(); }], ['Settings', () => { scr('#sets'); }], ['Restart dive', () => startDive(G.di)], ['Main menu', menu]]); }
+  else if (G.st === 'pause') { scr(null); G.st = 'play'; lockPointer(); curStyle(); }
 }
 $('#bp').onclick = () => { SFX.click(); togglePause(); };
 $('#mplay').onclick = () => { SFX.click(); auInit(); scr(null); startDive(nextDive()); };
@@ -725,8 +765,8 @@ for (const b of document.querySelectorAll('.back')) b.onclick = () => { SFX.clic
 if (ST.inkm == null) ST.inkm = matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 2 : 0;  // reduced motion: Boiling Ink stays still
 const sim = $('#sim'); sim.value = String(ST.inkm); sim.onchange = () => { ST.inkm = +sim.value; LS.set('set', ST); };
 const sq = $('#sq'), smu = $('#smu'), ssf = $('#ssf'), sse = $('#sse'), sin = $('#sin'), sgs = $('#sgs'), sft = $('#sft');
-$('#stc').value = String(ST.tc || 0); sgs.value = String(ST.gs); sft.value = String(ST.ft); sq.value = ST.q; smu.value = ST.music; ssf.value = ST.sfx; sse.value = ST.sens; sin.checked = !!ST.inv;
-const save = () => { ST.q = +sq.value; ST.music = +smu.value; ST.sfx = +ssf.value; ST.sens = +sse.value; ST.inv = sin.checked ? 1 : 0; ST.gs = +sgs.value || 1; ST.ft = +sft.value || 0; ST.tc = +$('#stc').value || 0; LS.set('set', ST); setVol(); };
+$('#stc').value = String(ST.tc || 0); $('#smc').value = String(ST.mc || 0); $('#smc').onchange = () => save(); sgs.value = String(ST.gs); sft.value = String(ST.ft); sq.value = ST.q; smu.value = ST.music; ssf.value = ST.sfx; sse.value = ST.sens; sin.checked = !!ST.inv;
+const save = () => { ST.q = +sq.value; ST.music = +smu.value; ST.sfx = +ssf.value; ST.sens = +sse.value; ST.inv = sin.checked ? 1 : 0; ST.gs = +sgs.value || 1; ST.ft = +sft.value || 0; ST.tc = +$('#stc').value || 0; ST.mc = +$('#smc').value || 0; LS.set('set', ST); setVol(); $('#howctl').innerHTML = ctlHTML(); };
 const spf = $('#spf'); spf.value = ST.prof || 'auto';
 function profNote() { const p = LS.get('profAuto', null), cur = A && A.profile ? A.profile() : '…'; $('#spn').innerHTML = 'Running: <b>' + (cur === 'phone' ? 'Phone' : cur === 'pc' ? 'PC' : cur) + '</b>' + (PHONE_RES && !(ST.prof && ST.prof !== 'auto') ? ' · phone screen detected' : p ? ' · benchmark ' + p.ms + ' ms/frame → ' + (p.pick === 'phone' ? 'Phone' : 'PC') : ' · benchmark pending') + ' '; const b = document.createElement('button'); b.textContent = 'Re-test'; b.onclick = () => { LS.set('profAuto', null); location.reload(); }; $('#spn').appendChild(b); }
 spf.onchange = () => { ST.prof = spf.value; LS.set('set', ST); $('#sqn').textContent = 'Device profile applies on reload. '; const b = document.createElement('button'); b.textContent = 'Reload now'; b.onclick = () => location.reload(); $('#sqn').appendChild(b); };
@@ -759,12 +799,17 @@ function step(dt) {
   // input
   let tx = joyX + (K.KeyD || K.ArrowRight ? 1 : 0) - (K.KeyA || K.ArrowLeft ? 1 : 0), ty = joyY * (ST.inv ? -1 : 1) + (K.KeyW || K.ArrowUp ? 1 : 0) - (K.KeyS || K.ArrowDown ? 1 : 0);
   const flare = ST.ft ? !!flareTog : !!(K.Space || K.ShiftLeft || K.ShiftRight || K.Mouse2 || flareTouch);
-  const pitchNow = Math.atan2(G.vy, Math.max(G.v, 1));
+  const pitchNow = Math.atan2(G.vy, Math.max(G.v, 1)), cur = curOn();
+  if (cur) { tx = clamp(tx + curAx(CUR.x) * ST.sens, -1, 1); ty = clamp(ty - curAx(CUR.y) * ST.sens * (ST.inv ? -1 : 1), -1, 1); G.idle = 0; }
   if (Math.abs(tx) > .05 || Math.abs(ty) > .05) { G.aimY = G.yaw; G.aimP = pitchNow; G.aimT = 0; G.idle = 0; }
   else { G.idle += dt;
     if (!mouseDown && glId < 0 && !(A && document.pointerLockElement === A.cv)) { const kk = Math.exp(-dt * 1.4); G.aimY = G.yaw + wrapA(G.aimY - G.yaw) * kk; G.aimP *= kk; }
     const dyaw = wrapA(G.aimY - G.yaw); tx = clamp(-dyaw * 2.4, -1, 1); ty = clamp((G.aimP - pitchNow) * 4.5, -1, 1); G.aimT = Math.max(0, G.aimT - dt); }
   if (AUTO) { const r = autopilot(); tx = r[0]; ty = r[1]; G.aimY = G.yaw; G.aimP = pitchNow; }
+  // idle assist: after 2 s with no input at all, curve gently toward the nearest free fish (or, with a long tail, the next ring) and away from the
+  // edge, reusing the autopilot's targeting at low strength. G.idle is zeroed by any key, stick, drag or mouse aim, so input overrides it at once
+  else if (G.idle > 2 && !cur && !mouseDown && glId < 0 && joyId < 0 && !D.free) { const a = Math.min(1, (G.idle - 2) / 1.5) * .55, r = autopilot(12); tx += (r[0] - tx) * a; ty += (r[1] - ty) * a; G.assist = a; }
+  else G.assist = 0;
   { // hands-off only: with no steering input for a moment (no keys, stick, drag or mouse aim) and a level aim, lift gently over rising
     // terrain and rock ahead, so a swimmer left alone never presses into a wall. Any input fades it out quickly; it never fights the player.
     const nearMouth = GROT.some(g => Math.hypot(G.x - g.pts[0][0], G.z - g.pts[0][2]) < 35 || Math.hypot(G.x - g.pts[1][0], G.z - g.pts[1][2]) < 35) || CSYS.some(C => C.ents.some(e => Math.hypot(G.x - e[0], G.z - e[1]) < 35));
@@ -877,9 +922,9 @@ function after(dt, px, py, pz) {
   if (G.t >= DIVE_T) finish();
 }
 // test autopilot: follow the centre line, drift toward fish ahead
-function autopilot() {  // ?auto: follows fish strings, hops to the next string ahead, and takes a long tail through a ring
+function autopilot(ringN) {  // ?auto: follows fish strings, hops to the next string ahead, and takes a long tail through a ring
   let tx = G.x + Math.sin(G.yaw) * 20, ty = gy(G.x, G.z) + 10, tz = G.z + Math.cos(G.yaw) * 20, best = 1e9; if (Math.hypot(G.x, G.z) > WR - 40) { tx = 0; tz = 0; }
-  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), R = G.n >= (+Q.get('autoring') || 16) && !D.free ? nextRing() : null;  // ?autoring=N: tail length the autopilot cashes in at
+  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), R = G.n >= (ringN || +Q.get('autoring') || 16) && !D.free ? nextRing() : null;  // ?autoring=N: tail length the autopilot cashes in at
   if (R && Math.hypot(R.x - G.x, R.z - G.z) < 140) { tx = R.x; ty = R.y; tz = R.z; }
   else { for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, f = dx * fx + dz * fz; if (f < 3 || f > 22) continue; const d = dx * dx + dz * dz; if (d < best) { best = d; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
     if (best > 1e8) for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / Math.max(d, 1); if (d > 110 || f < .35) continue; const sc = d * (1.6 - f); if (sc < best) { best = sc; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } } }
@@ -1118,7 +1163,7 @@ let menuAng = 0, MCY = null;
 let NOGPU = null;
 window.__GAME = {
   // the renderer could not start (no WebGPU, no adapter or device, or the GPU was lost): say so plainly, with what to try
-  nogpu(why) { if (NOGPU) return; NOGPU = why; G.st = 'nogpu'; cgTick(); hudShow(false); scr(null); $('#sdb').classList.add('hide'); $('#ngt').textContent = why === 'lost' ? 'The graphics stopped responding' : 'This browser can\'t show the ocean';
+  nogpu(why) { if (NOGPU) return; NOGPU = why; beacon('nogpu', ['nogpu', 'noadapter', 'nodevice', 'lost'].includes(why) ? why : ''); G.st = 'nogpu'; cgTick(); hudShow(false); scr(null); $('#sdb').classList.add('hide'); $('#ngt').textContent = why === 'lost' ? 'The graphics stopped responding' : 'This browser can\'t show the ocean';
     $('#ngp').innerHTML = why === 'lost' ? 'Your graphics driver reset. Reload to dive back in; your progress is saved.' : 'Lumen Tide draws its sea with <b>WebGPU</b>, which this browser or graphics driver doesn\'t provide.<br>Try the latest <b>Chrome</b> or <b>Edge</b> on a computer, with hardware acceleration on (Settings → System).';
     $('#nogpu').classList.remove('hide'); },
   prog(t) { const l = $('#ld'); if (l && G.st === 'load') l.textContent = t + ' You can pick a dive already.'; if (G.regenning) $('#ldt').textContent = t; },

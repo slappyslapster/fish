@@ -1,5 +1,5 @@
 function ctlHTML() { return TOUCH ? '<b class=k>Touch</b><span><kbd>drag</kbd> anywhere to steer toward the white reticle</span><span><kbd>HOVER</kbd> / <kbd>DASH</kbd> button, bottom right · <kbd>❚❚</kbd> pause</span><span>Prefer a stick? Settings → Touch controls</span>'
-  : '<b class=k>Mouse</b><span><kbd>click</kbd>, then move the mouse to steer · <kbd>right button</kbd> hover / dash</span><b class=k>Keys</b><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows steer · <kbd>Space</kbd> / <kbd>Shift</kbd> hover / dash</span><span><kbd>P</kbd> pause · <kbd>R</kbd> restart</span>'; }
+  : '<b class=k>Mouse</b><span>' + (ST.mc ? '<kbd>click</kbd>, then move the mouse to steer' : 'point where you want to swim: the swimmer turns toward the cursor') + ' · <kbd>right button</kbd> hover / dash</span><b class=k>Keys</b><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows steer · <kbd>Space</kbd> / <kbd>Shift</kbd> hover / dash</span><span><kbd>P</kbd> pause · <kbd>R</kbd> restart</span>'; }
 // ------------------------------------------------------------------ UI: markup, icons and the themed stylesheet
 // glyphs: small inline SVGs; ◎ in any UI string becomes the sand-dollar coin, 🏆 the trophy
 const SVG = (d, extra = '') => `<svg class=ic viewBox="0 0 24 24" aria-hidden=true ${extra}>${d}</svg>`;
@@ -55,7 +55,7 @@ ui.innerHTML = `
  <div id=dlyw><div id=dly class=pan></div></div>
  <div id=stage><button id=cprev class="ib arw" aria-label="Previous swimmer">${IC.left}</button><button id=cnext class="ib arw" aria-label="Next swimmer">${IC.right}</button></div>
  <div id=cinfo><div id=cdots></div><div id=cname></div><div id=cstat></div><div id=cskins></div><div id=cactw><button id=cact></button><small id=cnote></small></div></div>
- <div id=mplayw><button id=mplay class="gold big">${IC.play}<span>PLAY<small id=mplays></small></span></button>
+ <div id=mplayw><button id=mgift class="gift hide"></button><button id=mplay class="gold big">${IC.play}<span>PLAY<small id=mplays></small></span></button>
   <div class=row2><button id=mfree>${IC.wave}<span>ENDLESS<small id=msea></small></span></button><button id=mlev>${IC.dive}<span>DIVES<small id=mlevs></small></span></button></div></div>
  <p id=ld>Shaping the seabed…</p>
 </div>
@@ -85,6 +85,7 @@ ui.innerHTML = `
 <h3>Controls</h3>
 <label>Aim sensitivity <span class=rg><input id=sse type=range min=.4 max=2 step=.1><b class=pv></b></span></label>
 <label>Invert climb <span class=sw><input id=sin type=checkbox><i></i></span></label>
+<label class=dsk>Mouse steering <select id=smc><option value=0>Point to steer</option><option value=1>Capture the mouse (click)</option></select></label>
 <label class=tch>Touch controls <select id=stc><option value=0>Drag to aim</option><option value=1>Joystick + drag</option></select></label>
 <label class=tch>Hover / dash button <select id=sft><option value=0>Hold</option><option value=1>Toggle</option></select></label>
 <h3>Comfort</h3>
@@ -135,7 +136,11 @@ h1,h2,h3{font-weight:400;margin:0}
 .dob{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"t t r" "b b r" "s s r";gap:2px 8px;padding:9px 0;border-top:1px solid #7ff3ff1c}.dob span{grid-area:t;font-weight:800;font-size:14px;line-height:1.25}.dob .bar{grid-area:b}.dob small{grid-area:s;font-size:12px;color:var(--mut);display:flex;align-items:center;gap:4px}.dob .rw{grid-area:r;align-self:center;display:flex;align-items:center;gap:6px}
 .tier{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px;box-shadow:0 0 0 2px #0006}.t0{background:#c98a4b}.t1{background:#d8e3ea}.t2{background:#ffcf4a}
 .bar{height:8px;border-radius:5px;background:#021620;box-shadow:inset 0 1px 2px #000a;overflow:hidden}.bar>i{display:block;height:100%;width:var(--f,0%);border-radius:5px;background:linear-gradient(90deg,#3cd8ff,#ffe28a);box-shadow:0 0 8px #5ce8ff88}
-.dob.done span{color:#7fffe0}.dob.done .bar>i{background:#7fffe0}
+.dob.done span{color:#7fffe0}
+#ui button.gift{height:52px;font-size:20px;justify-content:flex-start;padding:0 14px;gap:10px;background:linear-gradient(#6a4c12,#3a2a0c);border-color:#ffd76a;color:#ffe7a0;animation:gft 1.2s ease-in-out infinite alternate}#ui button.gift .ic{width:26px;height:26px}#ui button.gift.hide{display:none}#mgift span{display:flex;flex-direction:column;align-items:flex-start;text-align:left}#ui #mgift small{font:800 13px Nun;color:#ffe7a0cc;display:inline-flex;align-items:center;gap:4px}#ui #mgift small .ic{width:16px;height:16px}@keyframes gft{to{box-shadow:inset 0 1px 0 #fff3,0 4px 0 #0a0702,0 0 0 3px #ffcf4a77,0 0 18px #ffcf4aaa}}
+.goal{margin:8px auto 2px;max-width:400px;display:flex;flex-direction:column;gap:5px;font-size:14px;color:#ffe7a0}.goal span{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap}.goal .ic{width:18px;height:18px}.goal.ok{color:#7fffe0}.goal.ok .bar>i{background:#7fffe0}
+.tmr2{font-size:13px;color:var(--mut);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap}.tmr2 .ic{width:16px;height:16px}
+#ui #cb button .cdn{font:800 14px Nun;opacity:.8;margin-left:4px}#ui #cb button.cnl{height:auto!important;font:800 13px Nun!important;background:none;border:0;box-shadow:none;color:var(--mut);text-decoration:underline;padding:2px}.dob.done .bar>i{background:#7fffe0}
 #ui .dob .rr{width:36px;height:36px;border-radius:12px}#ui .dob .rr .ic{width:20px;height:20px}
 .swl{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mut);padding:4px 0 6px}.swl .ic{width:14px;height:14px}.dbon{display:flex;align-items:center;gap:6px;padding-top:9px;border-top:1px solid #7ff3ff1c;font-size:13px;color:#ffe7a0}.dbon.got{color:#7fffe0}
 #dly .x{display:none}
@@ -251,9 +256,10 @@ kbd{display:inline-block;min-width:16px;padding:2px 7px;margin:0 2px;border-radi
 #hud.free #sc,#hud.free #sun{display:none!important}#hud:not(.free) #dst{display:none}#dst{left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));display:flex;flex-direction:column}#dstv{font:400 28px/1 Lil;color:#fff;font-variant-numeric:tabular-nums;text-shadow:0 3px 0 #02151d}#dstb{font-size:12px;color:var(--mut);margin-top:3px}#hud.dim #dst{display:none!important}#hud.dim #mapw,#hud.dim #mleg,#hud.dim #sc,#hud.dim #sun,#hud.dim #hr,#hud.dim #tail,#hud.dim #abl,#hud.dim #lbls,#hud.dim #tc,#hud.dim #hint,#hud.dim #ret,#hud.dim #nxr,#hud.dim #wrn{display:none!important}
 @media (max-width:760px),(max-height:540px){#mapw{width:118px;height:118px;top:66px;padding:4px}#mmap{width:118px;height:118px}#mleg{display:none}#sc{min-width:0;padding:5px 10px}#scv{font-size:24px}#mtr{width:min(34vw,180px)}#tln{font-size:26px}.tico .ic{width:24px;height:24px}#sun svg{width:96px;height:36px}#tmr{font-size:17px;margin-top:-8px}#ui #bflare{width:86px;height:86px}#ui .ib{width:44px;height:44px}#hint{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 62px)}#abl{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 54px)}}
 @media (max-width:760px) and (orientation:portrait){.howg{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}#sun{left:auto;right:calc(max(12px,env(safe-area-inset-right)) + 52px);transform:none;padding:0 8px 2px}#sun svg{width:78px;height:30px}#tmr{font-size:16px;margin-top:-7px}#mtr{width:min(30vw,130px)}#mapw{top:72px}#hud:not(.hide)~#toast{top:calc(max(10px,env(safe-area-inset-top)) + 196px)}#tc:not(.hide)~#hint,#hint{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 170px)}}
+@media (orientation:landscape) and (max-height:540px){#ui button.gift{height:40px;font-size:16px}#ui #mgift small{font-size:12px}.goal{font-size:13px;margin:4px auto 0}.tmr2{font-size:12px;margin:4px 0}}
 @media (orientation:landscape) and (max-height:540px){.howg{grid-template-columns:repeat(3,1fr)}.step p{font-size:13px}#ui #cb button,#ui #cb button:first-child{height:44px;font-size:17px}#cb{flex-direction:row;flex-wrap:wrap}#ui #cb button{flex:1;min-width:130px}.modal{padding-bottom:14px;width:min(640px,94vw)}.sbig{font-size:40px}.tiles{grid-template-columns:repeat(6,1fr);margin:8px 0}.tiles b{font-size:17px}#cs p{margin:6px 0}}
 @media (prefers-reduced-motion:reduce){#ui *{animation:none!important;transition:none!important}}`;
 document.head.appendChild(css);
-if (!TOUCH) for (const e of ui.querySelectorAll('.tch')) e.classList.add('hide');
+if (!TOUCH) for (const e of ui.querySelectorAll('.tch')) e.classList.add('hide'); else for (const e of ui.querySelectorAll('.dsk')) e.classList.add('hide');
 // switch between touch and mouse/keyboard UI (the CrazyGames SDK reports the device type after start-up)
-function setTouch(v) { v = !!v; if (v === TOUCH) return; TOUCH = v; $('#hud').classList.toggle('touch', v); $('#tc').classList.toggle('hide', !v); for (const e of ui.querySelectorAll('.tch')) e.classList.toggle('hide', !v); $('#howctl').innerHTML = ctlHTML(); if (typeof carDraw === 'function' && G.st === 'menu') carDraw(); }
+function setTouch(v) { v = !!v; if (v === TOUCH) return; TOUCH = v; $('#hud').classList.toggle('touch', v); $('#tc').classList.toggle('hide', !v); for (const e of ui.querySelectorAll('.tch')) e.classList.toggle('hide', !v); for (const e of ui.querySelectorAll('.dsk')) e.classList.toggle('hide', v); $('#howctl').innerHTML = ctlHTML(); if (typeof carDraw === 'function' && G.st === 'menu') carDraw(); }
