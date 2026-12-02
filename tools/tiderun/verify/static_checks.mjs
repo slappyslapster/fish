@@ -1,0 +1,117 @@
+// Tide Run verifier B: static checks for the merged tree. Prints PASS / FAIL / MANUAL lines; exit code 1 on any FAIL.
+//
+// Usage:  node tools/tiderun/verify/static_checks.mjs [--base 686b3cb] [--nobuild] [--pre]
+//   --base  the commit before Tide Run (Free Swim / dive paths are diffed against it)
+//   --pre   pre-merge mode: missing modules (road.js, hazards.js, runmeta.js) and missing Tide Run code are MANUAL, not FAIL
+// The build runs in a temporary copy of src/, game/ and build/ (node_modules linked or installed there), so the tree is not touched.
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import vm from 'vm';
+import { execFileSync } from 'child_process';
+import { ROOT, read, exists, fnSrc, stmtSrc } from './lib/extract.mjs';
+import { checkSource } from './model.mjs';
+import { makeCtx } from './lib/gamectx.mjs';
+
+const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i < 0 ? d : (process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[i + 1] : true); };
+const BASE = arg('base', '686b3cb'), PRE = !!arg('pre', false);
+let nFail = 0, nPass = 0, nMan = 0;
+const pass = m => { nPass++; console.log('PASS   ' + m); }, fail = m => { if (PRE) return manual('(pre) ' + m); nFail++; console.log('FAIL   ' + m); }, hardFail = m => { nFail++; console.log('FAIL   ' + m); }, manual = m => { nMan++; console.log('MANUAL ' + m); };
+const sh = (cmd, args, o = {}) => execFileSync(cmd, args, Object.assign({ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }, o));
+const baseSrc = f => { try { return sh('git', ['-C', ROOT, 'show', BASE + ':' + f]); } catch (e) { return null; } };
+const GAME = ['game/ls.js', 'game/meta.js', 'game/ui.js'], MODS = { ROAD: 'game/road.js', HAZ: 'game/hazards.js', RUNMETA: 'game/runmeta.js' };
+const ls = read('game/ls.js'), meta = read('game/meta.js'), ui = read('game/ui.js');
+
+console.log('== 1. syntax');
+for (const f of [...GAME, ...Object.values(MODS)]) { if (!exists(f)) { (GAME.includes(f) ? hardFail : fail)(`${f} missing`); continue; }
+  try { sh(process.execPath, ['--check', path.join(ROOT, f)]); pass(`node --check ${f}`); } catch (e) { hardFail(`node --check ${f}: ${(e.stderr || e.message).split('\n').slice(0, 4).join(' | ')}`); } }
+
+console.log('\n== 2. build (temporary copy)');
+if (!arg('nobuild', false)) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tiderun-build-'));
+  for (const d of ['src', 'game', 'build']) fs.cpSync(path.join(ROOT, d), path.join(tmp, d), { recursive: true, filter: s => !s.includes('node_modules') });
+  const nm = path.join(ROOT, 'build/node_modules'); try { if (fs.existsSync(nm)) fs.symlinkSync(nm, path.join(tmp, 'build/node_modules')); else sh('npm', ['install', '--no-audit', '--no-fund'], { cwd: path.join(tmp, 'build') }); } catch (e) { hardFail('npm install for the build: ' + e.message.split('\n')[0]); }
+  for (const [flag, out] of [[null, 'dist/stream.html'], ['--dev', 'dist/stream.html'], ['--test', 'dist/stream_test.html']]) {
+    try { const r = sh(process.execPath, [path.join(tmp, 'build/build_ls.mjs'), ...(flag ? [flag] : [])], { cwd: tmp }); const html = fs.readFileSync(path.join(tmp, out), 'utf8');
+      const game = html.match(/<script>([\s\S]*?)<\/script><script type=module>/); let ok = !!game; try { if (game) new vm.Script(game[1]); } catch (e) { ok = false; hardFail(`build ${flag || '(min)'}: the inlined game script does not parse: ${e.message}`); }
+      const left = ['/*UI*/', '/*META*/', '/*ROAD*/', '/*HAZ*/', '/*RUNMETA*/'].filter(m => game && game[1].includes(m));
+      if (ok) pass(`build ${flag || '(minified)'}: ${r.trim()}`);
+      if (flag === '--dev') { if (left.length) fail(`markers not replaced in the dev build: ${left.join(' ')}`); else pass('all inline markers replaced (/*UI*/ /*META*/ /*ROAD*/ /*HAZ*/ /*RUNMETA*/)');
+        for (const [k, f] of Object.entries(MODS)) if (exists(f)) { if (game[1].includes(read(f).slice(0, 200))) pass(`${f} is inlined`); else fail(`${f} exists but its text is not in the dev build`); } }
+    } catch (e) { hardFail(`build ${flag || '(min)'}: ${(e.stderr || e.message).split('\n').slice(0, 3).join(' | ')}`); } }
+  fs.rmSync(tmp, { recursive: true, force: true });
+} else manual('build skipped (--nobuild)');
+
+console.log('\n== 3. CrazyGames gameplay events: cgTick behaviour');
+{ const src = fnSrc(ls, 'cgTick'); if (!src) hardFail('cgTick() not found');
+  else { const calls = [], ctx = { G: { st: 'menu' }, CG: { play: false }, cg: e => calls.push(e) }; vm.createContext(ctx); vm.runInContext(src, ctx);
+    const seq = ['load', 'play', 'gift', 'play', 'runover', 'play', 'runover', 'menu', 'play', 'pause', 'play', 'gift', 'runover', 'pause'], log = [];
+    let prev = 'menu'; for (const st of seq) { calls.length = 0; ctx.G.st = st; vm.runInContext('cgTick()', ctx); log.push([prev, st, calls.slice()]); prev = st; }
+    // invariant: CrazyGames "gameplay" is on in play/gift/runover and off in menu/pause/load/intro, with no duplicate events
+    const on = st => st === 'play' || st === 'gift' || st === 'runover'; let cur = false; const wrong = [], dup = [];
+    for (const [a, b, c] of log) { for (const e of c) { const v = e === 'gameplayStart'; if (v === cur) dup.push(a + '->' + b + ' ' + e); cur = v; } if (cur !== on(b)) wrong.push(`${a}->${b} (gameplay ${cur ? 'on' : 'off'})`); }
+    const stopRun = log.filter(([, b, c]) => (b === 'runover' || b === 'gift') && c.includes('gameplayStop'));
+    if (stopRun.length) fail(`cgTick sends gameplayStop on ${stopRun.map(([a, b]) => a + '->' + b).join(', ')} (contract: never for runover/gift)`); else pass('cgTick never sends gameplayStop entering runover or gift');
+    if (wrong.length) fail('gameplay state wrong after ' + wrong.join(', ')); else pass('gameplay on in play/gift/runover, off in menu/pause/load (incl. runover->menu)');
+    if (dup.length) fail('duplicate gameplay events: ' + dup.join(', ')); else pass('no duplicate gameplayStart/Stop');
+    // only the menu exit (not the Retry overlay) may call cg('gameplayStop') directly
+    const direct = [...(ls + meta).matchAll(/cg\(\s*'gameplayStop'\s*\)/g)].length; if (direct) manual(`${direct} direct cg('gameplayStop') call(s): confirm each is on the "Main menu" path, never on light-out/Retry`); } }
+
+console.log('\n== 4. D.free branches (Tide Run is free:1, run:1, so it takes every D.free branch unless it checks D.run)');
+{ const base = baseSrc('game/ls.js') || '';
+  for (const [f, src] of [['game/ls.js', ls], ['game/meta.js', meta], ['game/ui.js', ui]]) { const baseLines = new Set((baseSrc(f) || '').split('\n').map(s => s.trim())); src.split('\n').forEach((L, i) => { if (!/D\.free/.test(L)) return;
+    const snip = L.trim().slice(0, 110), hasRun = /D\.run|RUN\.on/.test(L);
+    if (hasRun) pass(`${f}:${i + 1} D.free with D.run: ${snip}`); else if (baseLines.has(L.trim())) manual(`${f}:${i + 1} unchanged D.free branch, Tide Run takes it: ${snip}`); else manual(`${f}:${i + 1} new/changed D.free line without D.run: ${snip}`); }); }
+  const vio = /G\.violet\s*=([^;]*);/.exec(fnSrc(ls, 'step') || ''); if (vio && /D\.free/.test(vio[1]) && !/D\.run/.test(vio[1])) fail('step(): G.violet is still forced on by D.free, so jellies never cut in Tide Run'); else if (vio) pass('step(): G.violet override handles D.run');
+  const pop = fnSrc(ls, 'populate') || ''; if (/if \(D\.free\) \{ SCH\.length = 0; freeJellies\(G\.x, G\.z\); return; \}/.test(pop)) fail('populate(): still returns early for every D.free dive (no fish/rings in Tide Run)'); else pass('populate(): the D.free early return was changed');
+  const fs0 = stmtSrc(ls, 'const DIVES ='), runE = fs0 && /run:\s*1/.test(fs0); if (runE) pass('DIVES has a run: 1 entry'); else fail('no DIVES entry with run: 1');
+  const ent = fs0 ? fs0.split('\n').filter(l => /^\s*\{ n: /.test(l)) : [], bent = (stmtSrc(base, 'const DIVES =') || '').split('\n').filter(l => /^\s*\{ n: /.test(l));
+  bent.forEach((b, k) => { if (ent[k] === b) pass(`DIVES[${k}] (${(/n: '([^']*)'/.exec(b) || [])[1]}) unchanged`); else if (ent.includes(b)) manual(`DIVES[${k}] moved to index ${ent.indexOf(b)}: check every DIVES[3]/G.di === 3 / META.hs[3] use`); else fail(`DIVES[${k}] (${(/n: '([^']*)'/.exec(b) || [])[1]}) changed: the three dives and Free Swim must stay as they are`); });
+  const fsw = ent.find(l => /Free Swim/.test(l)); if (fsw && /run:/.test(fsw)) fail('the Free Swim entry carries run:'); }
+
+console.log('\n== 5. capacities');
+{ const m = /const MAXW = (\d+), MAXT = \d+, MAXL = \d+, NR = (\d+), MAXJ = (\d+)/.exec(ls); if (m && +m[1] === 800 && +m[2] === 40 && +m[3] === 40) pass('MAXW 800, NR 40 (39 ring slots), MAXJ 40'); else fail('fish/ring/jelly capacities changed: ' + (m ? m[0] : 'MAXW line not found'));
+  const st = read('src/stream.src.html');
+  if (/cav:array<vec4f,192>,cvh:array<vec4f,8>,cvn:vec4f,cvr:array<vec4f,8>/.test(st) && /SPF\.set\(cv\.slice\(0,768\),2340\)/.test(st)) pass('renderer cave table: 96 segments, 8 systems'); else fail('renderer cave table changed (cav 192 vec4 / cvh 8 / slice 768)');
+  if (/prm:array<vec4f,512>/.test(st)) pass('renderer prim table: 256 prims (prm 512 vec4)'); else manual('prm table size changed');
+  const caps = [...ls.matchAll(/ns > 96|CSYS\.length > 8/g)].length; if (caps >= 2) pass('buildEndless trims CSYS to 8 systems / 96 segments'); else fail('CSYS 8/96 trim missing in ls.js');
+  if (exists(MODS.ROAD)) { const r = read(MODS.ROAD); if (/96/.test(r)) pass('road.js mentions the 96-segment budget'); else manual('road.js has no explicit 96-segment cap: run cave_env.mjs --road (capacity line)'); }
+  if (/MAXH\s*=\s*320/.test(ls)) pass('MAXH = 320 hazard sprite slots'); else fail('MAXH = 320 hazard sprite slots not found');
+  const prmPush = [...ls.matchAll(/PRM\.length\s*>\s*(\d+)|PRM\.length\s*<\s*(\d+)/g)]; if (prmPush.length) pass('PRM count is bounded somewhere in ls.js'); else manual('no explicit PRM <= 256 bound: road set pieces + landmarks must stay under 256 prims (renderer prm table)'); }
+
+console.log('\n== 6. module null guards (ls.js must run with ROAD/HAZ/RUNMETA = null)');
+for (const [f, src] of [['game/ls.js', ls], ['game/meta.js', meta], ['game/ui.js', ui]]) {
+  const L = src.split('\n');
+  for (const k of Object.keys(MODS)) { let uses = 0, bad = [];
+    L.forEach((line, i) => { const re = new RegExp('\\b' + k + '\\.(\\w+)', 'g'); let m; while ((m = re.exec(line))) { uses++; const before = line.slice(0, m.index), ctx3 = L.slice(Math.max(0, i - 3), i).join('\n') + '\n' + before;
+      if (new RegExp('\\b' + k + '\\s*&&|\\bif\\s*\\(\\s*!?' + k + '\\b|\\b' + k + '\\s*\\?|\\b' + k + '\\s*!=|' + k + '\\s*\\?\\.').test(ctx3) || line.includes(k + '?.')) continue; bad.push(i + 1); } });
+    if (!uses) { if (f === 'game/ls.js') (PRE ? manual : fail)(`${f} never calls ${k}`); continue; }
+    if (bad.length) fail(`${f}: ${bad.length}/${uses} ${k}.x uses without a visible null guard at lines ${[...new Set(bad)].slice(0, 12).join(', ')}`); else pass(`${f}: all ${uses} ${k}.x uses are guarded`); } }
+for (const [k, f] of Object.entries(MODS)) { const stub = new RegExp('var ' + k + '\\s*=\\s*null'); if (!stub.test(ls) && !exists(f)) fail(`no "var ${k} = null" stub and no ${f}`); }
+
+console.log('\n== 7. module shapes (contract)');
+{ const want = { ROAD: ['reset', 'build', 'seg', 'spots', 'ahead', 'gmap', 'rtExp'], HAZ: ['reset', 'build', 'step', 'push', 'dist', 'lightMul', 'fill', 'near'], RUNMETA: ['reset', 'onEvent', 'wantOffer', 'offer', 'hudHTML', 'endHTML', 'shrineHTML', 'shrineBind', 'css'] };
+  for (const [k, f] of Object.entries(MODS)) { if (!exists(f)) { fail(`${f} missing`); continue; }
+    try { const ctx = makeCtx({ modules: [f] }); const o = ctx.run(k); if (!o) { fail(`${f} leaves ${k} null`); continue; } const miss = want[k].filter(m => !(m in o)); if (miss.length) fail(`${k} lacks ${miss.join(', ')}`); else pass(`${k} has ${want[k].join(', ')}`);
+      if (/G\.st\s*=\s*'runover'|endRun\(|runEnd\(/.test(read(f)) && k === 'HAZ') fail('hazards.js ends a run directly (contract: only the light ends a run)'); }
+    catch (e) { fail(`${f} does not load in the headless context: ${e.message}`); } }
+  for (const [name, keys] of [['RUN', ['on', 'light', 'lightMax', 'zone', 'beat', 'biome', 'dist', 's', 't', 'gifts', 'second', 'cashN', 'cause', 'best', 'runs']], ['MOD', ['catchR', 'lightPerCash', 'drain', 'ringMag', 'ringRad', 'streakCap', 'graze2', 'cutHalf', 'looseWin', 'perFish', 'cdMul', 'keyRate', 'nipBlock', 'currentRide', 'inkSight', 'urchinProof', 'geyserSurf']]]) {
+    const s = stmtSrc(ls, 'var ' + name + ' ='); if (!s) { fail(`var ${name} = {...} not in ls.js`); continue; } const miss = keys.filter(k => !new RegExp('\\b' + k + '\\s*:').test(s)); if (miss.length) fail(`${name} lacks ${miss.join(', ')}`); else pass(`${name} has every contract field`); } }
+
+console.log('\n== 8. movement model still matches step() (envelope maths)');
+{ const c = checkSource(); for (const x of c.checks) (x.ok ? pass : hardFail)(`step() ${x.name}${x.line ? ' (l.' + x.line + ')' : ''}`);
+  if (c.extra.length) manual(`step() now references ${c.extra.join(', ')}: MOD.perFish > 1 raises v and so Rt; HAZ.push adds speed: re-run cave_env.mjs with the worst case`); }
+
+console.log('\n== 9. handcrafted dives and Free Swim: functions changed since ' + BASE);
+{ const base = baseSrc('game/ls.js'); if (!base) manual(`cannot read ${BASE}:game/ls.js`); else {
+  const names = [...base.matchAll(/(?:^|\n)\s*(?:async\s+)?function\s+(\w+)\s*\(/g)].map(m => m[1]); const changed = [], gone = [];
+  for (const n of new Set(names)) { const a = fnSrc(base, n), b = fnSrc(ls, n); if (!b) gone.push(n); else if (a !== b) changed.push(n); }
+  if (gone.length) fail('functions removed from ls.js: ' + gone.join(', '));
+  const frozen = ['diveCaves', 'caveSystem', 'caveHt', 'htAt', 'findMouth', 'landmark', 'caveIn', 'whaleSpawn', 'checkComplete', 'ringFilled'];
+  for (const n of frozen) if (changed.includes(n)) fail(`${n}() changed: dives / Free Swim generator code is meant to be untouched`); else if (names.includes(n)) pass(`${n}() unchanged`);
+  const rest = changed.filter(n => !frozen.includes(n)); if (rest.length) manual(`changed functions to review for the dive/Free Swim paths (each change should be behind D.run): ${rest.join(', ')}`);
+  for (const n of rest) { const b = fnSrc(ls, n); if (!/D\.run|RUN\.|ROAD|HAZ|RUNMETA|MOD\./.test(b)) manual(`  ${n}() changed but mentions none of D.run/RUN/MOD/ROAD/HAZ/RUNMETA`); }
+  if ((stmtSrc(base, 'const CAVE_HT =') || '') === (stmtSrc(ls, 'const CAVE_HT =') || '')) pass('CAVE_HT unchanged'); else fail('CAVE_HT changed'); } }
+
+console.log(`\n${nFail ? 'FAIL' : 'PASS'}: ${nPass} pass, ${nFail} fail, ${nMan} manual`);
+process.exit(nFail ? 1 : 0);
