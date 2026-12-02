@@ -37,12 +37,18 @@ export function stepModel(s, inp, dt, P) {
   if (P.dash && swi === 2 && s.dashT <= 0 && !s.dashUsed) { s.dashT = .5; s.dashUsed = 1; }  // l.776: dashT = .5
   const tx = clamp(inp.tx || 0, -1, 1), ty = clamp(inp.ty || 0, -1, 1);   // l.774
   // l.780: vT = sp() * (flare ? hS : 1) * (stun ? .55 : 1) * (dash ? 1.8 : 1); v += (vT - v) * (1 - exp(-dt * (dash ? 10 : 2.2)))
-  const vT = speedOf(swi, P.n || 0, P.perMul) * (hover ? hoverS(swi) : 1) * (P.stun ? .55 : 1) * (s.dashT > 0 ? 1.8 : 1);
+  // Riptide (ls.js step(), D.rush): vT = (rushSp() + (dash ? 4 : 0)) * hover * stun; the tail adds nothing. P.vRush = rushSp() for this step.
+  const vT = P.vRush != null ? (P.vRush + (s.dashT > 0 ? 4 : 0)) * (hover ? hoverS(swi) : 1) * (P.stun ? .55 : 1)
+    : speedOf(swi, P.n || 0, P.perMul) * (hover ? hoverS(swi) : 1) * (P.stun ? .55 : 1) * (s.dashT > 0 ? 1.8 : 1);
   s.v += (vT - s.v) * (1 - Math.exp(-dt * (s.dashT > 0 ? 10 : 2.2)));
   const Rt = rtOf(s.v, swi, hover);                                         // l.781
   s.turn += (tx - s.turn) * (1 - Math.exp(-dt * 8)); s.yaw -= s.turn * s.v / Rt * dt;   // l.782
   s.climb += (ty - s.climb) * (1 - Math.exp(-dt * 8)); s.vy = s.climb * vyMax(s.v);     // l.783
   s.x += Math.sin(s.yaw) * s.v * dt; s.z += Math.cos(s.yaw) * s.v * dt; s.y += s.vy * dt;  // l.785
+  if (P.rushDir) { // Riptide current (ls.js step()): past 50° off the canyon direction the heading eases back at rate 1.5/s, and a forward carry keeps >= 60% of v down-canyon
+    const d = P.rushDir(s), ry = Math.atan2(d[0], d[1]), rel = wrapA(s.yaw - ry), lim = 50 * Math.PI / 180;
+    if (Math.abs(rel) > lim) s.yaw -= (rel - Math.sign(rel) * lim) * Math.min(1, dt * 1.5);
+    const need = .6 * s.v - Math.cos(wrapA(s.yaw - ry)) * s.v; if (need > 0) { s.x += d[0] * need * dt; s.z += d[1] * need * dt; } }
   if (s.y > -8) s.y = -8; if (s.y < -60) s.y = -60;                         // l.811 y clamp
   if (s.dashT > 0) s.dashT -= dt; s.t += dt; s.Rt = Rt; return s;
 }
@@ -90,6 +96,11 @@ export function checkSource() {
   const extra = []; for (const k of ['MOD', 'HAZ', 'push(', 'perFish', 'D.run']) if (step.includes(k)) extra.push(k);
   return { checks: out, extra };
 }
+
+// Riptide speed (ls.js rushV / rushSp): v = min(base + gear, min(base + capAdd, base + k·m)); gears +1 at each Opening, never above rushV
+export const RUSHK = { k: .004, capAdd: 12 };
+export const rushV = (swi, m) => Math.min(SWIM[swi].base + RUSHK.capAdd, SWIM[swi].base + RUSHK.k * Math.max(0, m));
+export const rushSp = (swi, m, gear) => Math.min(SWIM[swi].base + gear, rushV(swi, m));
 
 // ---------------------------------------------------------------- CLI
 if (import.meta.url === 'file://' + process.argv[1]) {

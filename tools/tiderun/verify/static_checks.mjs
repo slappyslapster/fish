@@ -137,6 +137,34 @@ console.log('\n== 10. WGSL scans (shaders compile only on a GPU; these catch the
   if (bad.length) for (const b of bad) hardFail('WGSL ' + b); else pass(`WGSL: no vec4f(rgb, alpha) with a vec3 alpha (${[...vec3s].join(', ')} checked)`);
   if (kinds.length) manual(`sprite kind tests on an interpolated varying (col.w is not @interpolate(flat)); integer thresholds can misfire by 1 ulp, prefer k>N.5: ${kinds.slice(0, 8).join(' | ')}${kinds.length > 8 ? ' …' : ''}`); }
 
+console.log('\n== 12. Riptide (rush)');
+if (!/rush:\s*1/.test(stmtSrc(ls, 'const DIVES =') || '')) manual('no DIVES entry with rush: 1 (Riptide not in this tree)');
+else {
+  const rf = ['rushTick', 'rushHit', 'rushBank', 'rushOver', 'rushHud', 'rushSp', 'rushV', 'rushPilot', 'rushDir'], reads = [];
+  for (const f of rf) { const s = fnSrc(ls, f); if (!s) { manual(`${f}() not found`); continue; } if (/RUN\.light|lightDrain|lightGain|lastLight|LIGHT\./.test(s)) reads.push(f); }
+  if (reads.length) fail('Riptide reads the light meter in ' + reads.join(', ')); else pass('Riptide functions never touch the light meter (RUN.light / LIGHT / lightDrain / lastLight)');
+  if (/if \(D\.rush\) rushTick\(dt\); else runLight\(dt\);/.test(ls)) pass('the sim calls rushTick instead of runLight in Riptide'); else fail('runLight is not exclusive of rushTick');
+  const cgt = fnSrc(ls, 'cgTick') || ''; if (cgt === "function cgTick() { const p = G.st === 'play' || G.st === 'gift' || G.st === 'runover' || (G.st === 'intro' && G.keepCG); if (p !== CG.play) { CG.play = p; cg(p ? 'gameplayStart' : 'gameplayStop'); } }") pass('cgTick unchanged since Tide Run'); else manual('cgTick changed since the Tide Run version: re-read it');
+  const mc = fnSrc(meta, 'metaCloud') || '', md = fnSrc(meta, 'metaDefault') || '', ml = fnSrc(meta, 'metaLoad') || '';
+  if (/for \(let i = 0; i < 6; i\+\+\) \{[^}]*const key/.test(mc) && /hs: \[\[\], \[\], \[\], \[\], \[\], \[\]\]/.test(md) && /m\.hs\.length < 6/.test(ml)) pass('META.hs has 6 tables: default, load padding and cloud merge cover hs[5] (Riptide)'); else fail('META.hs[5]: default / load padding / cloud merge not all at 6 tables');
+  if (/hsAdd\(5, /.test(ls) && /RSHI = DIVES\.findIndex\(d => d\.rush\)/.test(ls)) pass('Riptide best runs go to META.hs[5]'); else manual('check which META.hs index Riptide writes');
+  const sp = fnSrc(ls, 'rushSp') || ''; if (/Math\.min\(swim\(\)\.base \+ RUSH\.gear, rushV\(RUSH\.m\)\)/.test(sp) && /RUSH\.gear \+ 1 <= rushV\(RUSH\.m\)/.test(fnSrc(ls, 'rushTick') || '')) pass('Riptide speed: rushSp() = min(base + gear, rushV(m)); a gear is only added while it fits under rushV'); else fail('rushSp/gear no longer bounded by rushV');
+  if (/rushSp\(\) \+ \(G\.dashT > 0 \? 4 : 0\)/.test(fnSrc(ls, 'step') || '')) manual('Dash adds +4 m/s on top of rushV in Riptide (by spec): Rt saturates at 24 m from 27 m/s, so the course still holds at the cap; below the cap Dash widens Rt beyond rtV(vEnv) (rush_fly.mjs flies it)');
+  // capacity at speed: the road content of every 3x3 window along 12 km of today's canyon
+  if (exists(MODS.ROAD)) { try { const c = makeCtx({ dmix: { run: 1, rush: 1 }, modules: [MODS.ROAD] }); c.call('ROAD.reset(1, { rush: 1 })'); let mp = 0, ms = 0, mn = 0, mf = 0, mr = 0, mj = 0;
+      for (let s = 0; s <= 12000; s += 300) { const p = s ? c.call(`ROAD.ahead(0, 0, ${s})`) : { x: 0, z: 0 }; c.run('PRM.length = 0; MESAS.length = 0; CSYS.length = 0; SPOTS.length = 0; GROT.length = 0; CAVES.length = 0; ISL.length = 0;'); c.call(`ROAD.build(${p.x}, ${p.z})`);
+        mp = Math.max(mp, c.run('PRM.length')); ms = Math.max(ms, c.run('CSYS.length')); mn = Math.max(mn, c.run('CSYS.reduce((a, C) => a + C.segs.length, 0)'));
+        const ci = Math.floor(p.x / 600), cj = Math.floor(p.z / 600); let f = 0, r = 0, j = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const it of c.call(`ROAD.spots(${ci + a}, ${cj + b})`) || []) { if (it.k === 'fish') f += it.pts.length; else if (it.k === 'ring') r++; else if (it.k === 'haz' && it.type === 'jelly') j++; }
+        mf = Math.max(mf, f); mr = Math.max(mr, r); mj = Math.max(mj, j); }
+      (mp <= 256 ? pass : fail)(`Riptide road prims per window ≤ 256 (max ${mp}; landmarks/generic fill share the rest)`); (ms <= 8 && mn <= 96 ? pass : fail)(`Riptide caves per window: ${ms} systems, ${mn} segments (≤ 8 / 96)`);
+      (mf <= 800 ? pass : fail)(`Riptide fish spots per 3x3 window: ${mf} (MAXW 800)`); (mr <= 39 ? pass : fail)(`Riptide rings per 3x3 window: ${mr} (39 slots)`); manual(`Riptide jelly curtains per 3x3 window: up to ${mj} (≤ 21 jellies each; HAZ budgets MAXJ 40 to the curtains ahead)`); }
+    catch (e) { manual('Riptide capacity walk failed: ' + e.message); } }
+  // leaks: every D.run branch without D.rush also runs in Riptide; every D.rush branch must be inside a run-only path
+  const runOnly = ls.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /D\.run/.test(l) && !/D\.rush/.test(l)).map(([n]) => n);
+  manual(`${runOnly.length} ls.js lines test D.run without D.rush, so they also run in Riptide (review): ${runOnly.slice(0, 40).join(', ')}${runOnly.length > 40 ? ' …' : ''}`);
+  const loose = ls.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /D\.free(?![\w])/.test(l) && !/D\.run|D\.rush/.test(l)).length; if (loose) manual(`${loose} ls.js lines test D.free alone: they run in Free Swim, Tide Run and Riptide alike`);
+}
+
 if (arg('bots', false)) { console.log('\n== 11. bot playtests (tools/tiderun/bots.cjs: the real game script, fake renderer, virtual clock)');
   // hard = a player-facing failure the suite measures directly; soft = a pacing/feel signal for a human to read
   const HARD = ['page error', 'inside rock', 'stuck', 'short run', 'dusk catch on road', 'gift during hazard', 'short tell', 'whale body cut', 'fish on hard things', 'starter line through a road ring', 'hint spam'],
