@@ -100,7 +100,7 @@ export const CPROF = {  // code-mode behaviour: pickLight = chance to take a lig
 export function runCode(L, P, R, o = {}) {
   const K = L.LIGHT, X = CPROF[P.id] || CPROF.typical, pk = o.perks || {}, dt = .25;
   const mod = { lightPerCash: 1, drain: 1, restLight: 1 + .1 * (pk.ring || 0), windTail: pk.wind ? 3 : 5 }, stk = {};
-  let light = K.start + (K.perkS ?? 5) * (pk.light || 0), t = 0, dist = 0, n = 0, since = 0, cash = 0, second = 0, grace = -1, earned = 0, freeGot = 0, prevBeat = 'rest', duskT = 0, duskBonus = 0, murkT = 0;
+  let light = K.start + (K.perkS ?? 10) * (pk.light || 0), t = 0, dist = 0, n = 0, since = 0, cash = 0, second = 0, grace = -1, earned = 0, freeGot = 0, prevBeat = 'rest', duskT = 0, duskBonus = 0, murkT = 0;
   let next = gamma(R, P.interval, .5), want = Math.max(1, gamma(R, P.tail, .35)), rate = want / next;
   const giveGift = () => { const pool = GPOOL.filter(([id]) => (stk[id] || 0) < (GCAP[id] || 2)), out = [];
     while (out.length < 3 && pool.length) { let tw = 0; for (const g of pool) tw += g[1]; let q = R() * tw, i = 0; while (i < pool.length - 1 && (q -= pool[i][1]) > 0) i++; out.push(pool[i][0]); pool.splice(i, 1); }
@@ -125,7 +125,7 @@ export function runCode(L, P, R, o = {}) {
       n = 0; since = 0; next = gamma(R, P.interval, .5); want = Math.max(1, gamma(R, P.tail, .35)); rate = want / next; }
     if (light <= 0 && grace < 0) { light = 0;
       if (!second && Math.floor(n) >= mod.windTail) { second = 1; grace = K.swT; const v = P.base + .25 * Math.min(n, 40);
-        if (next - since > K.swT && 110 / v <= K.swT - .5 && R() < X.lastRescue) next = since + 110 / v; }
+        const dR = Math.min(110, .7 * v * K.swT); if (next - since > K.swT && dR / v <= K.swT - .5 && R() < X.lastRescue) next = since + dR / v; }
       else return { T: t, dist, zone, cause: 'light', second }; }
     dist += (P.base + .25 * Math.min(n, 40)) * dt; t += dt; }
   return { T: t, dist, zone: L.fallbackBeat(dist).zone, cause: 'cap', second };

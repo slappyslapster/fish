@@ -202,7 +202,7 @@ if (import.meta.url === 'file://' + process.argv[1]) {
   } else {
     if (!exists('game/road.js')) { console.log('FAIL: --road given but game/road.js does not exist'); process.exit(1); }
     const seed = +arg('seed', 1), km = +arg('km', 12), top0 = arg('top', null);
-    ctx.call(`ROAD.reset(${seed})`); const seen = new Map(), caps = [];
+    ctx.call(`ROAD.reset(${seed})`); const seen = new Map(), caps = []; ctx.run('var __TOP = (x, z) => (ROAD.height ? ROAD.height(x, z) : -14);');  // spikes need the real top surface (A.hS)
     for (let s = 0; s <= km * 1000; s += 300) { const p = s === 0 ? { x: 0, z: 0 } : ctx.call(`ROAD.ahead(0, 0, ${s})`); if (!p) break;
       ctx.run('PRM.length = 0; MESAS.length = 0; CSYS.length = 0; SPOTS.length = 0; GROT.length = 0; CAVES.length = 0;'); ctx.call(`ROAD.build(${p.x}, ${p.z})`);
       const Cs = JSON.parse(JSON.stringify(ctx.run('CSYS'))), nseg = Cs.reduce((a, C) => a + C.segs.length, 0);
