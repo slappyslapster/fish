@@ -654,14 +654,16 @@ function hardDirty() {}
 const hu = x => { let v = (Math.imul(x >>> 0, 747796405) + 2891336453) >>> 0; v = Math.imul(((v >>> ((v >>> 28) + 4)) ^ v) >>> 0, 277803737) >>> 0; return ((v >>> 22) ^ v) >>> 0; };
 const h3 = (x, y, z) => hu((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0) * 2.3283064e-10;
 function spikeDist(x, y, z) {
-  let dc = 99, bx = 0, by = 0, bz = 0, br = 1;
+  let dc = 99, bx = 0, by = 0, bz = 0, br = 1, nC = null, nq = null;
   for (const C of CSYS) { if (Math.hypot(x - C.x, y - C.y, z - C.z) > C.R + 42) continue;
     for (const q of C.segs) { const ax = q[0], ay = q[1], az = q[2], ex = q[4] - ax, ey = q[5] - ay, ez = q[6] - az, px = x - ax, py = y - ay, pz = z - az, t = clamp((px * ex + py * ey + pz * ez) / Math.max(ex * ex + ey * ey + ez * ez, 1e-4), 0, 1), cx = ax + ex * t, cy = ay + ey * t, cz = az + ez * t;
       let e, r; if (q[3] < 0) { const R = -q[3]; r = -q[7]; e = (Math.hypot(x - cx, (y - cy) * R / r, z - cz) - R) * (r / R); } else { r = q[3] + (q[7] - q[3]) * t; e = Math.hypot(x - cx, y - cy, z - cz) - r; }
-      if (e < dc) { dc = e; bx = cx; by = cy; bz = cz; br = r; } } }
-  const av = 1.7 * br - 9; if (dc > 3.5 || av < 3) return 99;  // spikes only where there is at least 9 m of headroom left
+      if (e < dc) { dc = e; bx = cx; by = cy; bz = cz; br = r; nC = C; nq = q; } } }
+  // in runs the road caps stalactite length per gallery (none on ramps, short ones in the gentle zone 1–2 caves): the same cap the renderer draws with
+  const kc = D.run && ROAD && nC ? (ROAD.spikeCap ? ROAD.spikeCap(nC, nq) : ROAD.spk || 1e9) : 1e9;
+  const av = 1.7 * br - 9; if (dc > 3.5 || av < 3 || kc === 0) return 99;  // spikes only where there is at least 9 m of headroom left
   const ix = Math.floor(x / 2.6), iz = Math.floor(z / 2.6), hs = h3(ix, iz, 77), ccx = (ix + .5 + (h3(ix, iz, 5) - .5) * 1.1) * 2.6, ccz = (iz + .5 + (h3(ix, iz, 9) - .5) * 1.1) * 2.6;
-  const rad = (.35 + .6 * h3(ix, iz, 13)) * Math.max(1, br / 6), L = Math.min(br * (.3 + .55 * hs), av * .62, D.run && ROAD && ROAD.spk ? ROAD.spk * br : 1e9), top = by + br * .85, bot = by - br * .85, q = Math.hypot(x - ccx, z - ccz), sh = A && A.hS ? A.hS(ccx, ccz, 1) : 0; let d = 99;
+  const rad = (.35 + .6 * h3(ix, iz, 13)) * Math.max(1, br / 6), L = Math.min(br * (.3 + .55 * hs), av * .62, kc * br), top = by + br * .85, bot = by - br * .85, q = Math.hypot(x - ccx, z - ccz), sh = A && A.hS ? A.hS(ccx, ccz, 1) : 0; let d = 99;
   if (hs > .4 && top + 1.6 < sh) { const tt = clamp((top - y) / L, 0, 1); d = Math.min(d, Math.max(q - rad * (1 - tt) - .05, y - top - 1.5, top - L - y) * .6); }
   if (hs < .65 && bot - 1.6 < sh) { const L2 = Math.min(L * .55, av * .38), tt = clamp((y - bot) / L2, 0, 1); d = Math.min(d, Math.max(q - rad * 1.25 * (1 - tt) - .05, bot - 1.5 - y, y - bot - L2) * .6); }
   return d;
