@@ -1365,7 +1365,7 @@ o.cp=u.vp*vec4f(a.xyz+(u.rgt.xyz*c.x+u.upv.xyz*c.y)*a.w,1.);return o;}
 if(k>=14.){let al=exp(-p.y*p.y*6.)*(1.-p.x*p.x)*(.6+.4*sin(p.x*9.-t*6.));return vec4f(vec3f(.55,.9,1.)*al*.45*T*hud,0.);}
 if(k>=13.){let tw=.55+.45*sin(t*7.+i.wp.x*3.+i.wp.z*2.);let spk=pow(max(1.-abs(p.x)*abs(p.y)*22.,0.),5.)*win;return vec4f(vec3f(.8,.42,1.)*(spk*1.4+exp(-r*r*10.)*.9)*tw*T*hud,0.);}
 if(k>=12.){let pu=.5+.5*sin(t*7.);let rg=abs(r-.55-.15*pu);return vec4f(vec3f(1.,.66,.18)*(exp(-r*r*4.)*.55+exp(-rg*rg*90.)*.9)*(.55+.45*pu)*win*T*hud,0.);}
-if(k>=11.){let wob=.85+.1*sin(atan2(p.y,p.x)*5.+t*.8)+.05*sin(atan2(p.y,p.x)*9.-t*1.3);let al=(1.-smoothstep(.35*wob,wob,r))*.82*exp(-SV*dist*.05)*hud;return vec4f(vec3f(.012,.008,.03)*al,al);}
+if(k>=11.){let wob=.85+.1*sin(atan2(p.y,p.x)*5.+t*.8)+.05*sin(atan2(p.y,p.x)*9.-t*1.3);let al=(1.-smoothstep(.35*wob,wob,r))*.82*exp(-SV.g*dist*.05)*hud;return vec4f(vec3f(.012,.008,.03)*al,al);}
 let rim=abs(r-.78);return vec4f(vec3f(.6,.92,1.)*(exp(-rim*rim*120.)*.8+exp(-length(p-vec2f(-.3,.35))*length(p-vec2f(-.3,.35))*60.)*.9)*win*T*hud,0.);}
 `;
 let P = null, entB = null, gE = null;
