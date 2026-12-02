@@ -32,7 +32,7 @@ const OUT = path.resolve(ROOT, arg('out', 'tools/tiderun/bot_out')), REPORT = pa
 const say = (...a) => { if (!QUIET) console.log(...a); };
 
 // ------------------------------------------------------------------ build a --dev copy and patch it (temp copy only)
-function buildPage() {
+function buildPage(opt = {}) {
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'trbots-'));
   for (const d of ['src', 'game', 'build']) fs.cpSync(path.join(ROOT, d), path.join(T, d), { recursive: true, filter: s => !/node_modules/.test(s) });
   const nm = [path.join(ROOT, 'build/node_modules'), (() => { try { return path.join(path.dirname(path.resolve(ROOT, cp.execSync('git rev-parse --git-common-dir', { cwd: ROOT }).toString().trim())), 'build/node_modules'); } catch (e) { return ''; } })()].find(p => p && fs.existsSync(p));
@@ -51,9 +51,10 @@ function buildPage() {
     ['function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== \'play\') return;', 'function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== \'play\') return; window.__onEv && window.__onEv(\'gift\');'],
     ['function startRun() {', 'function startRun() { window.__onEv && window.__onEv(\'startRun\');'],
     ['SFX.ram(); G.stun = .7;', 'window.__onRam && window.__onRam(hdI, lost); SFX.ram(); G.stun = .7;'],
-    ['// Tide Run module UI: runmeta.js\'s stylesheet', 'window.__M = { ROAD, HAZ, RUNMETA, CSYS, PRM, CAVES, JEL, TF, primDist, caveDist, spikeDist, nextTarget, nextRing, topY, hardDist, WF, WS, SCH, RINGS, CUR, ST, LIGHT, MNT, CELLS, RUN, get SHIPB() { return SHIPB; }, get nL() { return nL; }, get nW() { return nW; } };\n// Tide Run module UI: runmeta.js\'s stylesheet'],
+    ['// Tide Run module UI: runmeta.js\'s stylesheet', 'window.__M = { ROAD, HAZ, RUNMETA, CSYS, PRM, CAVES, JEL, TF, primDist, caveDist, spikeDist, nextTarget, nextRing, topY, hardDist, WF, WS, SCH, RINGS, CUR, ST, LIGHT, MNT, CELLS, RUN, get SHIPB() { return SHIPB; }, get RUSH() { return typeof RUSH !== "undefined" ? RUSH : null; }, get rushV() { return typeof rushV === "function" ? rushV : null; }, K, get nL() { return nL; }, get nW() { return nW; } };\n// Tide Run module UI: runmeta.js\'s stylesheet'],
   ];
-  for (const [a, b] of P) { const n = html.split(a).length - 1; if (n !== 1) throw new Error(`patch anchor found ${n}× (want 1): ${a}`); html = html.replace(a, () => b); }
+  const miss = []; for (const [a, b] of P) { const n = html.split(a).length - 1; if (n !== 1) { if (opt.lenient) { miss.push(a); continue; } throw new Error(`patch anchor found ${n}× (want 1): ${a}`); } html = html.replace(a, () => b); }
+  if (miss.length) console.log('note: hook anchors not found in this build (those events are not logged): ' + miss.map(a => JSON.stringify(a.slice(0, 40))).join(', '));
   html = html.replace('<script>', '<script>window.GPUBufferUsage = { STORAGE: 128, COPY_DST: 8 };</script><script>');
   fs.writeFileSync(path.join(T, 'page.html'), html);
   return T;
@@ -80,8 +81,9 @@ function initScript(cfg) {
 }
 
 // ------------------------------------------------------------------ in-page harness: fake renderer API, the fake world, hooks, logger, bots
-function pageLib(cfg) {
-  const H = window.__H = { runs: [], R: null, cfg }, Mx = () => window.__M, Dx = () => window.__dbg, CV = window.__CV;
+// the fake world and the fake renderer API; calls __GAME.ready(). Leaves window.__W = { A, UF, cam, stat, clearWorld }
+function worldLib() {
+  const H = window.__W = {}, Mx = () => window.__M, CV = window.__CV;
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v, sst = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, wrapA = a => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
   const smin = (a, b, k) => { const h = clamp(.5 + .5 * (b - a) / k, 0, 1); return b + (a - b) * h - k * h * (1 - h); };
   const r1 = x => Math.round(x * 10) / 10;
@@ -106,7 +108,14 @@ function pageLib(cfg) {
   const A = { dev: { createBuffer: noop, queue: { writeBuffer() {} } }, SM: () => ({}), RP: noop, BL: noop, BG: noop, lC: {}, DT: {}, ADD: {}, PRE: {}, S_U: '', S_B: '', S_N: '', S_L: '',
     hS, content(g) { H.clearWorld(); H.contentN = (H.contentN || 0) + 1; }, regen: async () => { H.clearWorld(); return { hS, SDG: null }; },
     perf: () => ({ want: 0, chunks: 0, pend: [] }), cv: document.createElement('canvas'), profile: () => 'pc', hw: { ox: -512, oz: -512, c: 4 }, winVer: 0, hmBlocks: [] };
-  window.__GAME.ready(A); const UF = new Float32Array(192), cam = { p: [0, 0, 0] };
+  H.A = A; H.UF = new Float32Array(192); H.cam = { p: [0, 0, 0] }; window.__GAME.ready(A);
+}
+
+
+function pageLib(cfg) {
+  const H = window.__H = { runs: [], R: null, cfg }, Mx = () => window.__M, Dx = () => window.__dbg, CV = window.__CV, W = window.__W;
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v, wrapA = a => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  const r1 = x => Math.round(x * 10) / 10; H.stat = W.stat; const UF = W.UF, cam = W.cam;
 
   // ---- run records and hooks
   const PK = { 1: 'gate', 2: 'boulder', 3: 'wreck', 4: 'arch', 5: 'spire', 6: 'column', 7: 'mesa' };
@@ -267,6 +276,7 @@ async function playBot(br, T, bot, cave) {
   const CHK = { deep: { runs: 1, maxrun: 900 }, reverse: { runs: 1, maxrun: 60 } }[bot] || { runs: NRUN, maxrun: MAXRUN }, q = '?debug' + (bot === 'auto' ? '&auto&lightloss' : bot === 'deep' ? '&auto' : '') + (SPEED !== 1 ? '&speed=' + SPEED : '');
   await pg.goto('file://' + path.join(T, 'page.html') + q);
   await pg.evaluate(cave);
+  await pg.evaluate(`(${worldLib.toString()})()`);
   await pg.evaluate(`(${pageLib.toString()})(${JSON.stringify({ bot, runs: CHK.runs, maxrun: CHK.maxrun, seed, trace: !!arg('trace', false) })})`);
   await pg.evaluate(() => window.__H.run(15));
   await pg.evaluate(() => window.__H.start());
@@ -361,7 +371,8 @@ function report(res) {
   return L.join('\n');
 }
 
-(async () => {
+module.exports = { buildPage, caveSrc, initScript, worldLib, ROOT, med, f1, mmss };
+if (require.main === module) (async () => {
   const T = buildPage(), cave = caveSrc(); say('built', T);
   const br = await chromium.launch({ headless: true }), res = {};
   fs.mkdirSync(OUT, { recursive: true });
