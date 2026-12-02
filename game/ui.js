@@ -21,6 +21,7 @@ const IC = {
   ring: SVG('<circle cx=12 cy=12 r=7.6 fill=none stroke="currentColor" stroke-width=3 /><circle cx=12 cy=12 r=10.4 fill=none stroke="currentColor" stroke-width=1 opacity=.5 />'),
   pearl: SVG('<circle cx=12 cy=12 r=8 fill="currentColor"/><circle cx=9.4 cy=9.2 r=2.6 fill="#fff" opacity=.85 />'),
   cal: SVG('<rect x=3.5 y=5 width=17 height=15.5 rx=2.6 fill=none stroke="currentColor" stroke-width=2.2 /><path d="M3.5 10h17M8 2.8v4.4M16 2.8v4.4" stroke="currentColor" stroke-width=2.2 stroke-linecap=round /><path d="M8.6 15l2.2 2.2 4.6-4.6" fill=none stroke="currentColor" stroke-width=2.2 stroke-linecap=round stroke-linejoin=round />'),
+  chev: SVG('<path d="M5 5.5l7 6.5-7 6.5M12 5.5l7 6.5-7 6.5" fill=none stroke="currentColor" stroke-width=2.6 stroke-linecap=round stroke-linejoin=round />'),  // Riptide: a double chevron, forward
   shell: SVG('<path d="M3 16.5a9 9 0 0 1 18 0z" fill="currentColor"/><path d="M8 16.5L9 8.6M12 16.5V7.6M16 16.5l-1-7.9" stroke="#08303f" stroke-width=1.6 /><path d="M3 18.5h18" stroke="currentColor" stroke-width=2 stroke-linecap=round />'),
   bolt: SVG('<path d="M13.6 2L4.5 13.6h6.6L9.8 22l9.6-12.2h-6.8z" fill="currentColor"/>'),
   wing: SVG('<path d="M1.5 12.5c3.6-3.2 6.8-4 10.5-.4 3.7-3.6 6.9-2.8 10.5.4-3.4-.1-5.6 1.2-7.4 3.8L12 15.1l-3.1 1.2c-1.8-2.6-4-3.9-7.4-3.8z" fill="currentColor"/><path d="M12 15.5v6" stroke="currentColor" stroke-width=1.4 />'),
@@ -56,7 +57,7 @@ ui.innerHTML = `
  <div id=stage><button id=cprev class="ib arw" aria-label="Previous swimmer">${IC.left}</button><button id=cnext class="ib arw" aria-label="Next swimmer">${IC.right}</button></div>
  <div id=cinfo><div id=cdots></div><div id=cname></div><div id=cstat></div><div id=cskins></div><div id=cactw><button id=cact></button><small id=cnote></small></div></div>
  <div id=mplayw><button id=mgift class="gift hide"></button><button id=mplay class="gold big">${IC.play}<span>PLAY<small id=mplays></small></span></button>
-  <div class=row2><button id=mfree>${IC.wave}<span>FREE SWIM<small id=msea></small></span></button><button id=mlev>${IC.dive}<span>DIVES<small id=mlevs></small></span></button><button id=mrush>${IC.bolt}<span>RIPTIDE<small id=mrushs></small></span></button></div><div id=mobj></div></div>
+  <div class=row2><button id=mfree>${IC.wave}<span>FREE SWIM<small id=msea></small></span></button><button id=mlev>${IC.dive}<span>DIVES<small id=mlevs></small></span></button><button id=mrush>${IC.chev}<span>RIPTIDE<small id=mrushs></small></span></button></div><div id=mobj></div></div>
  <p id=ld>Shaping the seabed…</p>
 </div>
 <div id=sdb></div>
@@ -262,6 +263,8 @@ kbd{display:inline-block;min-width:16px;padding:2px 7px;margin:0 2px;border-radi
 #card.runc .rsub{margin:2px 0 6px;font:800 14px Nun;color:var(--mut)}#card.runc .rbest{margin:4px 0;font:800 15px Nun;color:#cff6ff}#card.runc .miss{margin:6px 0;font:800 15px Nun;color:#ffe9a0}#card.runc .tease{margin:6px 0;font:800 14px Nun;color:#d9b8ff}
 #cb button .kb{margin-left:8px;padding:1px 7px;border-radius:7px;background:#4a210022;border:1px solid #4a210055;font:800 12px Nun;letter-spacing:0;text-shadow:none}
 #ui #cb button.sm{height:40px!important;font-size:15px!important;align-self:center;padding:0 22px;background:#04202cb0;box-shadow:none;border-color:#62e6ff44}
+#ui #mrushs.new{display:inline-block;margin-top:3px;padding:1px 7px;border-radius:9px;background:var(--gold);color:#4a2100;opacity:1;font:400 12px/1.2 Lil;letter-spacing:.04em}
+#tail.guard{border-color:#ffd76acc;box-shadow:0 0 14px #ffc94a55}#tail.guard .tico{color:#ffd76a}#tail.unguard #tln{color:#cfe6ff}
 #mobj:empty{display:none}#mobj{max-width:100%}#shrb{max-width:min(720px,94vw);margin:0 auto}
 #hud.free #sc,#hud.free #sun{display:none!important}#hud:not(.free) #dst{display:none}#dst{left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));display:flex;flex-direction:column}#dstv{font:400 28px/1 Lil;color:#fff;font-variant-numeric:tabular-nums;text-shadow:0 3px 0 #02151d}#dstb{font-size:12px;color:var(--mut);margin-top:3px}#hud.dim #dst{display:none!important}#hud.dim #mapw,#hud.dim #mleg,#hud.dim #sc,#hud.dim #sun,#hud.dim #hr,#hud.dim #tail,#hud.dim #abl,#hud.dim #lbls,#hud.dim #tc,#hud.dim #hint,#hud.dim #ret,#hud.dim #nxr,#hud.dim #wrn{display:none!important}
 @media (max-width:760px),(max-height:540px){#mapw{width:118px;height:118px;top:66px;padding:4px}#mmap{width:118px;height:118px}#mleg{display:none}#sc{min-width:0;padding:5px 10px}#scv{font-size:24px}#mtr{width:min(34vw,180px)}#tln{font-size:26px}.tico .ic{width:24px;height:24px}#sun svg{width:96px;height:36px}#tmr{font-size:17px;margin-top:-8px}#ui #bflare{width:86px;height:86px}#ui .ib{width:44px;height:44px}#hint{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 62px)}#abl{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 54px)}}
