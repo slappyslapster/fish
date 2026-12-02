@@ -1,6 +1,7 @@
 // Tide Run verifier B: static checks for the merged tree. Prints PASS / FAIL / MANUAL lines; exit code 1 on any FAIL.
 //
-// Usage:  node tools/tiderun/verify/static_checks.mjs [--base 686b3cb] [--nobuild] [--pre]
+// Usage:  node tools/tiderun/verify/static_checks.mjs [--base 686b3cb] [--nobuild] [--pre] [--bots [--botruns 2] [--botlist auto,idle,steady,greedy,reverse]]
+//   --bots  also run tools/tiderun/bots.cjs (Worker 5's bot playtests) into a temp dir: hard anomaly kinds FAIL, soft ones are MANUAL
 //   --base  the commit before Tide Run (Free Swim / dive paths are diffed against it)
 //   --pre   pre-merge mode: missing modules (road.js, hazards.js, runmeta.js) and missing Tide Run code are MANUAL, not FAIL
 // The build runs in a temporary copy of src/, game/ and build/ (node_modules linked or installed there), so the tree is not touched.
@@ -135,6 +136,22 @@ console.log('\n== 10. WGSL scans (shaders compile only on a GPU; these catch the
       if (/let k=i\.col\.w;/.test(body)) for (const km of body.matchAll(/k>=(\d+)\.(?![\d])/g)) kinds.push(`${name} fn ${fm[1]}: k>=${km[1]}.`); } }
   if (bad.length) for (const b of bad) hardFail('WGSL ' + b); else pass(`WGSL: no vec4f(rgb, alpha) with a vec3 alpha (${[...vec3s].join(', ')} checked)`);
   if (kinds.length) manual(`sprite kind tests on an interpolated varying (col.w is not @interpolate(flat)); integer thresholds can misfire by 1 ulp, prefer k>N.5: ${kinds.slice(0, 8).join(' | ')}${kinds.length > 8 ? ' …' : ''}`); }
+
+if (arg('bots', false)) { console.log('\n== 11. bot playtests (tools/tiderun/bots.cjs: the real game script, fake renderer, virtual clock)');
+  // hard = a player-facing failure the suite measures directly; soft = a pacing/feel signal for a human to read
+  const HARD = ['page error', 'inside rock', 'stuck', 'short run', 'dusk catch on road', 'gift during hazard', 'short tell', 'whale body cut', 'fish on hard things', 'starter line through a road ring', 'hint spam'],
+    SOFT = ['hint silence', 'arrow points back', 'cut cluster', 'slow first cash-in', 'light jump'];
+  if (!exists('tools/tiderun/bots.cjs')) manual('tools/tiderun/bots.cjs not in this tree');
+  else { const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tiderun-bots-')), rep = path.join(tmp, 'report.md'), runs = String(arg('botruns', 2)), bots = String(arg('botlist', 'auto,idle,steady,greedy,reverse'));
+    try { sh(process.execPath, [path.join(ROOT, 'tools/tiderun/bots.cjs'), '--bots', bots, '--runs', runs, '--out', path.join(tmp, 'out'), '--report', rep, '--quiet'], { cwd: ROOT, timeout: 1200000 });
+      const md = fs.readFileSync(rep, 'utf8'), a0 = md.indexOf('\n## Anomalies'), a1 = a0 < 0 ? -1 : md.indexOf('\n## ', a0 + 5), sec = a0 < 0 ? '' : md.slice(a0, a1 < 0 ? md.length : a1);
+      const kinds = [...sec.matchAll(/^### (.+?) \((\d+)\)$/mg)].map(m => [m[1], +m[2]]);
+      const med = [...md.matchAll(/^\| (\w+) \| (\d+:\d\d) \| ([\d.]+) \|/mg)].map(m => `${m[1]} ${m[2]} z${m[3]}`); if (med.length) pass(`bots ran (${bots}, ${runs} runs each): medians ${med.join(', ')}`);
+      if (!kinds.length) pass('bots: no anomalies');
+      for (const [k, n] of kinds) { const ex = (sec.split('### ' + k)[1] || '').split('\n').find(l => l.startsWith('- ')) || ''; const msg = `bots: ${k} ×${n}${ex ? ' — e.g. ' + ex.replace(/^- /, '').slice(0, 160) : ''}`;
+        if (HARD.includes(k)) hardFail(msg); else if (SOFT.includes(k)) manual(msg); else manual('(unclassified) ' + msg); } }
+    catch (e) { hardFail('bots.cjs failed: ' + (e.stderr || e.message).split('\n').slice(0, 3).join(' | ')); }
+    fs.rmSync(tmp, { recursive: true, force: true }); } }
 
 console.log(`\n${nFail ? 'FAIL' : 'PASS'}:${nPass} pass, ${nFail} fail, ${nMan} manual`);
 process.exit(nFail ? 1 : 0);
