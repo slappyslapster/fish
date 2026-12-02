@@ -1223,6 +1223,9 @@ window.__GAME = {
   },
   draw(r) { if (!P) return; r.setBindGroup(1, gE); r.setPipeline(P.dr); r.draw(32 * 16 * 6, ND); r.setPipeline(P.vl); r.draw(32 * 16 * 6, ND); r.setPipeline(P.ha); r.draw(6); r.setPipeline(P.ri); r.draw(48 * 8 * 6, NR); r.setPipeline(P.je); r.draw((10 * 24 + 12 * 10 + 4 * 12) * 6, MAXJ); r.setPipeline(P.fi); r.draw(6, NFI); }
 };
+/*ROAD*/
+/*HAZ*/
+/*RUNMETA*/
 /*META*/
 scr('#menu');
 })();

@@ -13,6 +13,7 @@ const scene = min ? (await minify(js, {module: true, toplevel: true, compress: {
 let gjs = fs.readFileSync(ROOT + '/game/ls.js', 'utf8');
 { const b64 = f => fs.readFileSync(ROOT + '/game/' + f).toString('base64'); gjs = gjs.replace('/*UI*/', () => fs.readFileSync(ROOT + '/game/ui.js', 'utf8').replace('__LIL__', b64('lil.woff2')).replace('__NUN__', b64('nun.woff2'))); }
 gjs = gjs.replace('/*META*/', fs.readFileSync(ROOT + '/game/meta.js', 'utf8'));
+for (const [mk, f] of [['/*ROAD*/', 'road.js'], ['/*HAZ*/', 'hazards.js'], ['/*RUNMETA*/', 'runmeta.js']]) gjs = gjs.replace(mk, () => fs.existsSync(ROOT + '/game/' + f) ? fs.readFileSync(ROOT + '/game/' + f, 'utf8') : '');
 gjs = gjs.replace(/const WG = `([\s\S]*?)`;/, (m, s) => 'const WG = `' + wgsl(s) + '`;');
 const TEST = process.argv.includes('--test'); if (TEST) gjs = gjs.replace('new URLSearchParams(location.search)', "new URLSearchParams('debug&auto' + (location.hash === '#touch' ? '&touch' : ''))") ; if (TEST) { const th = fs.readFileSync(ROOT + '/build/test_hooks.js', 'utf8').split('\n// --keys--\n'); gjs = th[0] + '\n' + gjs + '\n' + th[1]; }
 const game = min ? (await minify(gjs, {compress: {passes: 2}, mangle: true})).code : gjs;
