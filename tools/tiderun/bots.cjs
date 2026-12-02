@@ -291,7 +291,7 @@ async function playBot(br, T, bot, cave) {
 
 // ------------------------------------------------------------------ analysis
 const med = a => { const s = a.filter(v => v != null && !isNaN(v)).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const f1 = v => v == null ? '–' : (Math.round(v * 10) / 10).toString(), mmss = s => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+const f1 = v => v == null ? '–' : (Math.round(v * 10) / 10).toString(), mmss = s => { if (s == null) return '–'; s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 // the longest stretch of play with nothing happening: no cash-in, hazard event (tell, encounter, contact, survived), banner (pop), gift or hint
 function gaps(r) { const T = [0, r.len]; for (const c of r.cash) T.push(c.t); for (const h of r.haz) T.push(h.tell, h.enc, h.ok, ...h.contacts); for (const g of r.gifts) T.push(g.t);
   for (const h of r.hints) T.push(h.t); for (const t of r.popT || []) T.push(t); const S = T.filter(t => t != null && t >= 0 && t <= r.len).sort((a, b) => a - b);
