@@ -6,9 +6,11 @@
 //   --dive N   play DIVES[N] instead of the rush entry (harness self-test, e.g. on Tide Run while the mode is being built)
 //
 // While the build has no DIVES entry with `rush: 1` the suite prints a skip message, writes a stub report and exits 0.
-// Bots (pointing the mouse through the real pointermove path, like bots.cjs):
+// Bots (pointing the mouse through the real pointermove path, like bots.cjs). line is the ideal reference (it knows the racing line); steady and
+// novice only use what a player can see (canyon walls and direction, gap fish within 120 m / 60 m in caves, the HUD's red "!"):
 //   line    follows the racing line (ROAD.cen at a speed-scaled lookahead), or the obstacle set's clear line (ROAD.clearLine(i)) when one is near
-//   steady  the same targets seen 0.35 s late, with hand noise; holds hover (Space) in squeezes when an obstacle is under 1 s ahead
+//   steady  0.35 s reaction delay, hand noise, picks the gap 0.8 s late on 10% of gap strings; holds hover (Space) in squeezes when an obstacle is under 1 s ahead
+//   novice  0.6 s delay, twice the noise, never hovers
 //   idle    no input (idle assist only)
 // Interface read defensively (spec): D.rush, RUSH { dist, tier, ... } (optional), rushV(s) (optional), ROAD.cen(s), ROAD.seg(x,z).beat,
 // ROAD.clearLine(i) -> { s|s0, pts: [[x,y,z]...] } | [[x,y,z]...] | null (optional). Missing pieces are reported, not fatal.
@@ -16,7 +18,7 @@ const fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
 const { buildPage, caveSrc, initScript, worldLib, ROOT, med, f1, mmss } = require('./bots.cjs');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i < 0 ? d : process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[i + 1] : true; };
-const BOTS = String(arg('bots', 'line,steady,idle')).split(','), NRUN = +arg('runs', 3), MAXRUN = +arg('maxrun', 360), VIEW = +arg('view', 120), DATE = String(arg('date', '2026-12-02'));
+const BOTS = String(arg('bots', 'line,steady,novice,idle')).split(','), NRUN = +arg('runs', 3), MAXRUN = +arg('maxrun', 360), VIEW = +arg('view', 120), DATE = String(arg('date', '2026-12-02'));
 const OUT = path.resolve(ROOT, arg('out', 'tools/tiderun/bot_out')), REPORT = path.resolve(ROOT, arg('report', 'tools/tiderun/bot_rush_report.md')), QUIET = !!arg('quiet', false), DIVE = arg('dive', null);
 const say = (...a) => { if (!QUIET) console.log(...a); };
 
@@ -100,17 +102,31 @@ function rushLib(cfg) {
   let bs = cfg.seed ^ 0x51f15e; const brnd = () => { bs = (bs + 0x6D2B79F5) | 0; let t = Math.imul(bs ^ (bs >>> 15), 1 | bs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const gauss = () => Math.sqrt(-2 * Math.log(brnd() + 1e-9)) * Math.cos(2 * Math.PI * brnd());
   const key = (code, up = true) => { window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true })); if (up) window.dispatchEvent(new KeyboardEvent('keyup', { code, key: code, bubbles: true })); };
-  const B = H.bot = { mode: cfg.bot, hist: [], nz: [0, 0], prevYaw: null, cmd: [], hover: 0, retryAt: 0, label: '' };
+  const B = H.bot = { mode: cfg.bot, str: null, late: 0, lates: 0, hist: [], nz: [0, 0], prevYaw: null, cmd: [], hover: 0, retryAt: 0, label: '' };
   function aimPoint(P) { const q = seg(P.x, P.z), s2 = q ? q.s : 0, v = Math.max(P.v, 8), look = Math.max(15, .9 * v), st = nearSet(s2 + look);
     const C = cen(s2 + look); B.label = st && Math.abs(st.s - s2) < 2 * v ? 'set #' + st.i + ' ' + st.type : C ? 'racing line' : ''; return C; }
+  // what a player can see: the canyon (its direction, and how close each wall is), the gap fish strings within view range (120 m, 60 m in a
+  // cave) and, through the HUD's red "!", the nearest hard thing ahead (G.warn). No racing line, no ROAD.cen, no set list
+  function aimSeen(P) { const m = M(), q = seg(P.x, P.z), dir = q && q.dir ? q.dir : [Math.sin(P.yaw), Math.cos(P.yaw)], cave = m.topY(P.x, P.z) > P.y + 3, view = cave ? cfg.view / 2 : cfg.view, fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
+    let best = null, bd = 1e9, bs = null;
+    for (const S of m.SCH) for (let i = S.i0; i < S.i0 + S.n; i++) { if (m.WS[i] > 0) continue; const o = i * 4, dx = m.WF[o] - P.x, dz = m.WF[o + 2] - P.z, d = Math.hypot(dx, dz);
+      if (d < 5 || d > view || (dx * fx + dz * fz) / d < .45) continue; if (d < bd) { bd = d; best = i; bs = S; } }
+    if (best != null) { if (bs !== B.str) { B.str = bs; B.late = brnd() < .1 ? P.t + .8 : 0; if (B.late) B.lates++; }  // 10%: the gap is picked 0.8 s late
+      if (!(B.late && P.t < B.late)) { B.label = 'gap fish'; return { x: m.WF[best * 4], y: m.WF[best * 4 + 1], z: m.WF[best * 4 + 2] }; } }
+    // no fish to follow (or picking late): down the canyon, nudged away from the nearer wall, at the current depth
+    const l = [dir[1], -dir[0]], S = window.__SDF, wl = S(P.x - l[0] * 8, P.y, P.z - l[1] * 8), wr = S(P.x + l[0] * 8, P.y, P.z + l[1] * 8), side = clamp((wr - wl) * 2, -10, 10);
+    B.label = B.late && P.t < B.late ? 'late' : 'canyon'; return { x: P.x + dir[0] * 40 + l[0] * side, y: P.y, z: P.z + dir[1] * 40 + l[1] * side }; }
   function point(tx, ty) { const m = M(), sens = (m.ST && m.ST.sens) || 1, inv = m.ST && m.ST.inv ? -1 : 1;
     const cx = clamp(Math.sign(tx) * (.06 + Math.abs(tx) * .42) / sens + B.nz[0], -1, 1), cy = clamp(-inv * Math.sign(ty) * (.06 + Math.abs(ty) * .42) / sens + B.nz[1], -1, 1);
     document.body.dispatchEvent(new PointerEvent('pointermove', { clientX: (cx + 1) / 2 * innerWidth, clientY: (cy + 1) / 2 * innerHeight, pointerType: 'mouse', pointerId: 1, bubbles: true })); }
   function steer(dt) { const g = G(), m = M(), t = g.t, yr = B.prevYaw == null ? 0 : wrapA(g.yaw - B.prevYaw) / dt; B.prevYaw = g.yaw;
-    B.hist.push({ t, x: g.x, y: g.y, z: g.z, yaw: g.yaw, yr, vy: g.vy, v: g.v }); const delay = B.mode === 'steady' ? .35 : 0; while (B.hist.length > 1 && t - B.hist[1].t >= delay) B.hist.shift();
-    const P = B.hist[0], T = aimPoint(P); if (!T) return; const d = Math.hypot(T.x - P.x, T.z - P.z), yawNow = P.yaw + P.yr * delay * .8;
+    B.hist.push({ t, x: g.x, y: g.y, z: g.z, yaw: g.yaw, yr, vy: g.vy, v: g.v, warn: g.warn }); const seen = B.mode !== 'line', delay = { steady: .35, novice: .6 }[B.mode] || 0; while (B.hist.length > 1 && t - B.hist[1].t >= delay) B.hist.shift();
+    const P = B.hist[0], T = seen ? aimSeen(P) : aimPoint(P); if (!T) return; const d = Math.hypot(T.x - P.x, T.z - P.z), yawNow = P.yaw + P.yr * delay * .8;
     let tx = clamp(-wrapA(Math.atan2(T.x - P.x, T.z - P.z) - yawNow) * 2.2, -1, 1), ty = clamp((Math.atan2((T.y ?? P.y) - P.y, Math.max(d, 6)) - Math.atan2(P.vy, Math.max(P.v, 1))) * 3, -1, 1);
-    if (B.mode === 'steady') { for (let k = 0; k < 2; k++) B.nz[k] += -B.nz[k] / .6 * dt + .05 * Math.sqrt(2 * dt / .6) * gauss();
+    if (seen && P.warn) { const S = window.__SDF, hd = (a, dy) => { const x = P.x + Math.sin(P.yaw + a) * 12, z = P.z + Math.cos(P.yaw + a) * 12; return Math.min(m.hardDist(x, P.y + dy, z), S(x, P.y + dy, z) * 2); };  // the red "!": dodge to the clearer side
+      const L = hd(.6, 0), Rr = hd(-.6, 0), U = hd(0, 4), Dn = hd(0, -4); if (Math.max(U, Dn) > Math.max(L, Rr)) ty = U >= Dn ? .8 : -.8; else tx = L > Rr ? -1 : 1; }
+    if (seen) { const sg = { steady: .05, novice: .1 }[B.mode]; for (let k = 0; k < 2; k++) B.nz[k] += -B.nz[k] / .6 * dt + sg * Math.sqrt(2 * dt / .6) * gauss(); }
+    if (B.mode === 'steady') {
       // hover (Space) in squeezes when an obstacle is under 1 s ahead
       const q = seg(P.x, P.z), sq = q && /squeeze/i.test(String(q.beat || '')), fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
       const near = sq && m.PRM.some(p => p.k !== 7 && Math.hypot(p.x - P.x, p.z - P.z) < P.v * 1 && (p.x - P.x) * fx + (p.z - P.z) * fz > 0);
@@ -171,7 +187,7 @@ function report(res, skipped) { const L = ['# Riptide (Canyon Rush) bot playtest
   const notes = [...new Set(Object.values(res).flatMap(o => o.notes))]; if (notes.length) L.push('Interface notes: ' + notes.join('; '), '');
   L.push('## Per bot: run 1 and the retries', '', 'Capped runs (the ' + MAXRUN + ' s cap) are reported as "capped", not as deaths. Worst opening gap = the longest stretch between Openings (from the start, to the end), at the bot\'s own speed.', '',
     '| bot | runs | run length (median) | distance | tier | hits | ends | worst opening gap | shield back to 5 fish | min set tell lead | target | met |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
-  const TG = { idle: ['≥ 60 s', S => med(S.map(s => s.len)) >= 60], steady: ['2–4 min', S => { const m = med(S.map(s => s.len)); return m >= 120 && m <= 240; }], line: ['tier ≥ 8', S => Math.max(...S.map(s => s.tier)) >= 8] };
+  const TG = { novice: ['–', () => true], idle: ['≥ 60 s', S => med(S.map(s => s.len)) >= 60], steady: ['2–4 min', S => { const m = med(S.map(s => s.len)); return m >= 120 && m <= 240; }], line: ['tier ≥ 8', S => Math.max(...S.map(s => s.tier)) >= 8] };
   const og = r => { const T = [0, ...(r.opens || []), r.len]; let w = 0; for (let k = 1; k < T.length; k++) w = Math.max(w, T[k] - T[k - 1]); return w; };
   for (const [bot, o] of Object.entries(res)) for (const [lab, S] of [['run 1', o.runs.slice(0, 1)], ['retries', o.runs.slice(1)]]) { if (!S.length) continue; const tg = TG[bot], ends = {}; for (const r of S) ends[r.cause] = (ends[r.cause] || 0) + 1;
     L.push(`| ${bot} | ${lab} (${S.length}) | ${mmss(med(S.map(r => r.len)))} | ${f1(med(S.map(r => r.dist)))} m | ${f1(med(S.map(r => r.tier)))} | ${S.map(r => r.hits.length).join(', ')} | ${Object.entries(ends).map(([k, v]) => v + '× ' + k).join(', ')} | ${f1(Math.max(...S.map(og)))} s | ${f1(med(S.flatMap(r => r.shield.map(x => x.back5))))} s | ${f1(Math.min(...S.flatMap(r => (r.setTells || []).map(x => x.lead)), Infinity))} s | ${tg ? tg[0] : '–'} | ${tg ? (tg[1](S) ? 'yes' : '**no**') : '–'} |`); }
