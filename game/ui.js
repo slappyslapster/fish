@@ -56,7 +56,7 @@ ui.innerHTML = `
  <div id=stage><button id=cprev class="ib arw" aria-label="Previous swimmer">${IC.left}</button><button id=cnext class="ib arw" aria-label="Next swimmer">${IC.right}</button></div>
  <div id=cinfo><div id=cdots></div><div id=cname></div><div id=cstat></div><div id=cskins></div><div id=cactw><button id=cact></button><small id=cnote></small></div></div>
  <div id=mplayw><button id=mgift class="gift hide"></button><button id=mplay class="gold big">${IC.play}<span>PLAY<small id=mplays></small></span></button>
-  <div class=row2><button id=mfree>${IC.wave}<span>FREE SWIM<small id=msea></small></span></button><button id=mlev>${IC.dive}<span>DIVES<small id=mlevs></small></span></button></div><div id=mobj></div></div>
+  <div class=row2><button id=mfree>${IC.wave}<span>FREE SWIM<small id=msea></small></span></button><button id=mlev>${IC.dive}<span>DIVES<small id=mlevs></small></span></button><button id=mrush>${IC.bolt}<span>RIPTIDE<small id=mrushs></small></span></button></div><div id=mobj></div></div>
  <p id=ld>Shaping the seabed…</p>
 </div>
 <div id=sdb></div>
@@ -162,7 +162,8 @@ h1,h2,h3{font-weight:400;margin:0}
 #ui #cact.buy{background:linear-gradient(#4a3510,#22180a);border-color:#ffd76a;color:#ffe7a0;box-shadow:inset 0 1px 0 #fff3,0 4px 0 #0a0702,0 6px 14px #0008}#ui #cact.buy.conf{background:linear-gradient(#6a4c12,#3a2a0c);animation:cf2 .7s infinite alternate}@keyframes cf2{to{box-shadow:inset 0 1px 0 #fff3,0 4px 0 #0a0702,0 0 0 4px #ffcf4a99,0 0 22px #ffcf4acc}}#menu.buying #mplay{filter:grayscale(1) brightness(.5);opacity:.75}#ui #cact.eq{background:#0b3a48cc;border-color:#7fffe066;color:#b9ffe9;box-shadow:none;cursor:default}
 #mplayw{grid-area:play;justify-self:end;display:flex;flex-direction:column;gap:12px;width:100%;max-width:330px}
 #ui #mplay{width:100%;height:84px;font-size:36px;border-radius:20px;gap:14px}#ui #mplay .ic{width:38px;height:38px}#mplay span,#mfree span,#mlev span{display:flex;flex-direction:column;align-items:flex-start;text-align:left}#ui #mplay small{font-size:13px;color:#5a2a00;opacity:.85;white-space:nowrap;max-width:none}#mplay span{min-width:0}
-.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}#ui .row2 button{height:62px;font-size:20px;justify-content:flex-start;padding:0 12px;gap:8px}#ui .row2 .ic{width:26px;height:26px}#ui .row2 small{white-space:nowrap}
+.row2{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}#ui .row2 button{height:62px;font-size:20px;justify-content:flex-start;padding:0 12px;gap:8px}#ui .row2 .ic{width:26px;height:26px}#ui .row2 small{white-space:nowrap}
+#mplayw{max-width:380px}#ui .row2 button{flex-direction:column;justify-content:center;text-align:center;padding:4px 6px;gap:1px;font-size:17px;min-width:0;height:70px}#ui .row2 button span{display:block;white-space:nowrap}
 #ld{grid-area:ld;margin:0;font-size:12.5px;color:#bfeeff;text-shadow:0 1px 4px #000;min-height:18px}#ui #ld button{font:800 12px Nun;padding:4px 10px;margin-left:6px;border-radius:9px}
 .burst{position:absolute;pointer-events:none;width:12px;height:12px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px var(--gold);z-index:9}
 /* phones held sideways: logo + play on the left, the swimmer in the middle, the shop on the right */
@@ -267,6 +268,7 @@ kbd{display:inline-block;min-width:16px;padding:2px 7px;margin:0 2px;border-radi
 @media (max-width:760px) and (orientation:portrait){.howg{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}#sun{left:auto;right:calc(max(12px,env(safe-area-inset-right)) + 52px);transform:none;padding:0 8px 2px}#sun svg{width:78px;height:30px}#tmr{font-size:16px;margin-top:-7px}#mtr{width:min(30vw,130px)}#mapw{top:72px}#hud:not(.hide)~#toast{top:calc(max(10px,env(safe-area-inset-top)) + 196px)}#tc:not(.hide)~#hint,#hint{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 170px)}}
 @media (orientation:landscape) and (max-height:540px){#ui button.gift{height:40px;font-size:16px}#ui #mgift small{font-size:12px}.goal{font-size:13px;margin:4px auto 0}.tmr2{font-size:12px;margin:4px 0}}
 @media (orientation:landscape) and (max-height:540px){.howg{grid-template-columns:repeat(3,1fr)}.step p{font-size:13px}#ui #cb button,#ui #cb button:first-child{height:44px;font-size:17px}#cb{flex-direction:row;flex-wrap:wrap}#ui #cb button{flex:1;min-width:130px}.modal{padding-bottom:14px;width:min(640px,94vw)}.sbig{font-size:40px}.tiles{grid-template-columns:repeat(6,1fr);margin:8px 0}.tiles b{font-size:17px}#cs p{margin:6px 0}}
+@media (max-width:1100px),(max-height:620px){#ui .row2 button{height:auto;min-height:50px;padding:6px 4px;font-size:15px}#ui .row2 .ic{display:none}#ui .row2 button span{white-space:normal}#ui .row2 small{white-space:normal;line-height:1.1}}
 @media (prefers-reduced-motion:reduce){#ui *{animation:none!important;transition:none!important}}`;
 document.head.appendChild(css);
 if (!TOUCH) for (const e of ui.querySelectorAll('.tch')) e.classList.add('hide'); else for (const e of ui.querySelectorAll('.dsk')) e.classList.add('hide');

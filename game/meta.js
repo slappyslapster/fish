@@ -32,8 +32,8 @@ var DREW = [30, 40, 60], DBONUS = 50, ENDSD_CAP = 150, ENDSD_STEP = 5, FIRST_BON
 var GIFT = [20, 30, 40, 50, 60, 80, 100];
 function today() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function hstr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
-function metaDefault() { return { v: 1, sd: 0, own: [1, 0, 0], skins: [[1, 0, 0], [1, 0, 0], [1, 0, 0]], ink: 0, sel: 0, skin: [0, 0, 0], ach: {}, days: [], daily: { date: '', ids: [], prog: [0, 0, 0], done: [0, 0, 0], rr: 0, bonus: 0 }, hs: [[], [], [], [], []], endSD: { date: '', n: 0 }, tot: { shell: 0 }, gift: { d: '', n: 0 }, fdb: 0 }; }
-function metaLoad() { const m = Object.assign(metaDefault(), LS.get('meta', {})); for (const k of ['own', 'skin']) if (!Array.isArray(m[k]) || m[k].length < 3) m[k] = metaDefault()[k]; if (!Array.isArray(m.hs) || m.hs.length < 4) m.hs = metaDefault().hs; while (m.hs.length < 5) m.hs.push([]); return m; }  // hs[4]: Tide Run (score, metres, zone)
+function metaDefault() { return { v: 1, sd: 0, own: [1, 0, 0], skins: [[1, 0, 0], [1, 0, 0], [1, 0, 0]], ink: 0, sel: 0, skin: [0, 0, 0], ach: {}, days: [], daily: { date: '', ids: [], prog: [0, 0, 0], done: [0, 0, 0], rr: 0, bonus: 0 }, hs: [[], [], [], [], [], []], endSD: { date: '', n: 0 }, tot: { shell: 0 }, gift: { d: '', n: 0 }, fdb: 0 }; }
+function metaLoad() { const m = Object.assign(metaDefault(), LS.get('meta', {})); for (const k of ['own', 'skin']) if (!Array.isArray(m[k]) || m[k].length < 3) m[k] = metaDefault()[k]; if (!Array.isArray(m.hs) || m.hs.length < 4) m.hs = metaDefault().hs; while (m.hs.length < 6) m.hs.push([]); return m; }  // hs[4]: Tide Run (score, metres, zone); hs[5]: Riptide (metres, score)
 META = metaLoad();
 function metaSave() { LS.set('meta', META); try { if (CG.sdk && CG.sdk.data) CG.sdk.data.setItem('lt_meta', JSON.stringify(META)); } catch (e) {} }
 // CrazyGames cloud save: unlocks, achievements and score lists merge as a union; the balance takes the larger of the two, never the sum
@@ -42,7 +42,7 @@ function metaCloud() { try { const S = CG.sdk; if (!S) return; if (S.data) { con
       m.ink = m.ink || c.ink ? 1 : 0; m.sd = Math.max(m.sd, c.sd); for (const k in c.ach) if (!m.ach[k]) m.ach[k] = c.ach[k]; m.days = [...new Set([...m.days, ...(c.days || [])])];
       if (RUNMETA && RUNMETA.merge) m.run = RUNMETA.merge(m.run, c.run);  // run objectives, perks and bests (runmeta.js owns the rule)
       if (m.run && c.run && c.run.hzSeen) m.run.hzSeen = Object.assign({}, c.run.hzSeen, m.run.hzSeen);  // hazards.js first-sight flags: OR'd
-      for (let i = 0; i < 5; i++) { m.hs[i] = m.hs[i] || []; const key = e => (e.s || e.m) + '|' + e.d + '|' + e.w; const seen = new Set(m.hs[i].map(key)); for (const e of c.hs[i] || []) if (!seen.has(key(e))) m.hs[i].push(e); m.hs[i].sort((a, b) => (b.s || b.m) - (a.s || a.m)); m.hs[i].length = Math.min(m.hs[i].length, 10); }
+      for (let i = 0; i < 6; i++) { m.hs[i] = m.hs[i] || []; const key = e => (e.s || e.m) + '|' + e.d + '|' + e.w; const seen = new Set(m.hs[i].map(key)); for (const e of c.hs[i] || []) if (!seen.has(key(e))) m.hs[i].push(e); m.hs[i].sort((a, b) => (b.s || b.m) - (a.s || a.m)); m.hs[i].length = Math.min(m.hs[i].length, 10); }
       if (c.daily && c.daily.date > m.daily.date) m.daily = c.daily; else if (c.daily && c.daily.date === m.daily.date) for (let i = 0; i < 3; i++) { m.daily.prog[i] = Math.max(m.daily.prog[i], c.daily.prog[i] || 0); m.daily.done[i] = m.daily.done[i] || c.daily.done[i] ? 1 : 0; }
       if (c.gift && c.gift.d > (m.gift.d || '')) m.gift = c.gift; m.fdb = m.fdb || c.fdb ? 1 : 0;
       metaSave(); } else metaSave(); }
@@ -200,11 +200,11 @@ function menuPreview(UF) { if (!CV.vis) { UF[123] = 0; return; } const r = $('#s
   UF[116] = cam.p[0] + dx * d + Fx * MPV.off * sc; UF[117] = cam.p[1] + dy * d + Fy * MPV.off * sc + bob; UF[118] = cam.p[2] + dz * d + Fz * MPV.off * sc; UF[119] = -CV.fs * (MPV.b + .06 * Math.sin(G.wt * .7));
   UF[120] = Fx; UF[121] = Fy; UF[122] = Fz; UF[123] = sc; UF[186] = CV.ci; UF[187] = CV.cs; UF[188] = CV.ci === 1 ? 1 : 0; UF[189] = CV.sp * .5; UF[190] = [12, 4, 0][ST.inkm] || 0; UF[191] = 1.9; }  // 1 + rim .9; the shader reads > 1.5 as 'menu hero: draw in front of the landscape'
 function bestScreen() { scr('#best'); let tab = 0, flt = -1; const draw = () => {
-    $('#bstt').innerHTML = [...DIVES.slice(0, 3).map(d => d.n), 'Free Swim', 'Tide Run'].map((n, i) => `<button class="${i === tab ? 'on' : ''}" data-i=${i}>${n}</button>`).join('');
+    $('#bstt').innerHTML = [...DIVES.slice(0, 3).map(d => d.n), 'Free Swim', 'Tide Run', 'Riptide'].map((n, i) => `<button class="${i === tab ? 'on' : ''}" data-i=${i}>${n}</button>`).join('');
     for (const e of $('#bstt').querySelectorAll('button')) e.onclick = () => { SFX.click(); tab = +e.dataset.i; draw(); };
-    const L = (META.hs[tab] || []).filter(e => flt < 0 || e.w === flt), end = tab === 3, run = tab === 4;
+    const L = (META.hs[tab] || []).filter(e => flt < 0 || e.w === flt), end = tab === 3 || tab === 5, run = tab === 4;  // Free Swim and Riptide rank by distance
     $('#bstl').innerHTML = L.length ? '<div class=lb>' + L.map((e, k) => `<div class=lbr><span class="rk r${k + 1}">${k + 1}</span><span class=nm>${esc(e.n)}<small>${SWIM[e.w] ? SWIM[e.w].n : ''} · ${e.d}${run && e.z ? ' · zone ' + e.z + ' · ' + fmtM(e.m || 0) : ''}</small></span>${end || run ? '' : pearlRow(e.p || 0)}<span class=vl>${end ? (e.m / 1000).toFixed(2) + ' km' : e.s}</span></div>`).join('') + '</div>'
-      : `<div class=empty>No ${end ? 'swims' : 'scores'} here yet. ${end ? 'Swim in Free Swim' : run ? 'Play a Tide Run' : 'Finish a dive'} to set one.</div>`; };
+      : `<div class=empty>No ${end ? 'swims' : 'scores'} here yet. ${tab === 5 ? 'Swim Riptide' : end ? 'Swim in Free Swim' : run ? 'Play a Tide Run' : 'Finish a dive'} to set one.</div>`; };
   $('#bsf').value = '-1'; $('#bsf').onchange = () => { flt = +$('#bsf').value; draw(); }; draw(); }
 function achScreen() { scr('#achs'); const got = a => !!META.ach[a[0]], n = ACH.filter(got).length, earned = ACH.filter(got).reduce((s, a) => s + a[3], 0); META.achSeen = META.achSeen || {}; for (const a of ACH) if (got(a)) META.achSeen[a[0]] = 1; metaSave(); metaUI();
   $('#achn').innerHTML = `<span>${n} / ${ACH.length}</span><div class=bar style="--f:${100 * n / ACH.length}%"><i></i></div><span>${IC.sd} ${earned} earned</span>`;

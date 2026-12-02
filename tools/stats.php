@@ -1,6 +1,6 @@
 <?php
 // Lumen Tide anonymous counters, for ordinary PHP web hosting (PHP 7.4+ with PDO SQLite).
-// Record:  https://your-domain/path/stats.php?e=boot|nogpu|run_end&r=<reason>&b=<browser>&o=<os>
+// Record:  https://your-domain/path/stats.php?e=boot|nogpu|run_end|rush_end&r=<reason>&b=<browser>&o=<os>
 // View:    https://your-domain/path/stats.php?view=<VIEW_KEY>
 // Stored per day: event, reason, browser family, OS family and a count. No IDs, no cookies, no IP addresses.
 
@@ -17,7 +17,7 @@ header('Cache-Control: no-store');
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') { http_response_code(204); exit; }
 
 $OK = [
-  'e' => ['boot', 'nogpu', 'run_end'],
+  'e' => ['boot', 'nogpu', 'run_end', 'rush_end'],
   'r' => ['', 'nogpu', 'noadapter', 'nodevice', 'lost', '<1m', '1-3', '3-6', '6-10', '10+'],
   'b' => ['chrome', 'edge', 'firefox', 'safari', 'opera', 'samsung', 'other'],
   'o' => ['windows', 'mac', 'linux', 'chromeos', 'android', 'ios', 'other'],
@@ -44,6 +44,7 @@ if (isset($_GET['view'])) {
     echo $first ? '<tr><td>no data yet</td></tr></table>' : '</table>'; };
   $tbl('Who hits it', "SELECT browser, os, reason, SUM(n) AS n FROM counts WHERE ev = 'nogpu' GROUP BY browser, os, reason ORDER BY n DESC");
   $tbl('All page loads by browser and OS', "SELECT browser, os, SUM(n) AS n FROM counts WHERE ev = 'boot' GROUP BY browser, os ORDER BY n DESC");
+  $tbl('Riptide lengths', "SELECT reason AS length, SUM(n) AS runs FROM counts WHERE ev = 'rush_end' GROUP BY reason ORDER BY runs DESC");
   $tbl('Tide Run lengths', "SELECT reason AS length, SUM(n) AS runs FROM counts WHERE ev = 'run_end' GROUP BY reason ORDER BY runs DESC");
   $tbl('Per day', "SELECT day, SUM(CASE WHEN ev = 'boot' THEN n ELSE 0 END) AS loads, SUM(CASE WHEN ev = 'nogpu' THEN n ELSE 0 END) AS nogpu FROM counts GROUP BY day ORDER BY day DESC");
   exit;
