@@ -2,6 +2,7 @@
 // Game layer over the shared WebGPU reef renderer (index.src.html). Each dive regenerates its own looping valley.
 (() => {
 'use strict';
+var ROAD, HAZ, RUNMETA;  // Tide Run modules (game/road.js, hazards.js, runmeta.js) assign these at the bottom; null or undefined = not present
 const $ = s => document.querySelector(s);
 const LS = { get(k, d) { try { const v = localStorage.getItem('cs_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('cs_' + k, JSON.stringify(v)); } catch (e) {} } };
@@ -38,7 +39,8 @@ function beacon(e, r = '') { if (!STATS_URL || Q.has('debug')) return; try { con
   if (!(navigator.sendBeacon && navigator.sendBeacon(u))) fetch(u, { mode: 'no-cors', keepalive: true }).catch(() => {}); } catch (x) {} }
 beacon('boot');
 // gameplayStart while the player is actually swimming; gameplayStop on every break (intro card, pause, end card, menus, loading)
-function cgTick() { const p = G.st === 'play'; if (p !== CG.play) { CG.play = p; cg(p ? 'gameplayStart' : 'gameplayStop'); } }
+// Tide Run: the gift card, the Retry overlay and the hold while a retry streams the road start back in are still gameplay (no gameplayStop)
+function cgTick() { const p = G.st === 'play' || G.st === 'gift' || G.st === 'runover' || (G.st === 'intro' && G.keepCG); if (p !== CG.play) { CG.play = p; cg(p ? 'gameplayStart' : 'gameplayStop'); } }
 // completion: the three dives, each worth a third, split evenly between its pearls, rings and secrets; 100 only when every dive is complete
 function cgProgress() { let t = 0; for (let i = 0; i < 3; i++) { const L = DIVES[i].locks.length, rt = PROG.rtot[i]; t += (Math.min(PROG.pearls[i], 3) / 3 + (rt ? Math.min((PROG.rings[i] || 0) / rt, 1) : 0) + (L ? Math.min((PROG.secrets[i] || 0) / L, 1) : 1)) / 9; }
   let pct = Math.floor(t * 100 + 1e-6); pct = [0, 1, 2].every(diveDone) ? 100 : Math.min(pct, 99); if (pct !== CG.pct) { CG.pct = pct; cg('reportGameCompletedPercentage', pct); } }
@@ -61,12 +63,39 @@ const DIVES = [
   { n: 'Night of the Isles', tag: 'Night · terraces · the whale', marks: ['ribs'], lms: [6, 7, 8, 9], seed: 33.3, floor: -40, tr: [1.1, 10, 16, .85], tq: [.8, 1, 0, 1], sun: [.12, .08], light: [.85, .7], mesas: 7, spires: 18, arches: 2, jel: 4, isles: 14, whale: 1, locks: [0, 0, 2, 1, 3], T: [2600, 5600, 9000],
     intro: 'Night over stepped basalt terraces and floating isles. The whale roams with a ×3 ring on its back, and two cave systems wind beneath the terraces. Three mesa grottos hold secrets: one behind a sealed door (gold key), one behind a hidden veil (cyan key), and one guarded by jellies: slip past them. Five secrets to find.' },
   { n: 'Free Swim', tag: 'Endless · no timer', free: 1, kelp: -.12, wr: 1320, marks: ['fluke', 'arch', 'ship', 'temple', 'ribs'], lms: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], seed: 47.5, floor: -36, tr: [1, 18, 12, .5], tq: [.75, 1, 1, 1.2], sun: [1, .7], light: [.95, .6], mesas: 20, spires: 46, arches: 8, jel: 6, isles: 14, whale: 1, locks: [0, 0, 0, 0, 0, 0], T: [0, 0, 0],
-    intro: 'An endless sea, built around you as you swim. Plains, canyons, ridges and terraces drift into one another, with landmarks, caves, the sunken ship and the whale. Schools of fish, jellies and whales drift by. Nothing to catch, no rings, no clock: just swim. Pause (Esc) to leave.' }
+    intro: 'An endless sea, built around you as you swim. Plains, canyons, ridges and terraces drift into one another, with landmarks, caves, the sunken ship and the whale. Schools of fish, jellies and whales drift by. Nothing to catch, no rings, no clock: just swim. Pause (Esc) to leave.' },
+  // Tide Run (PLAY): today's streamed sea with Free Swim's terrain settings, plus fish, rings, the sun/light meter, hazards and gifts along the tide road
+  { n: 'Tide Run', tag: "Today's tide road · keep the sun up", free: 1, run: 1, kelp: -.12, wr: 1320, marks: ['fluke', 'arch', 'ship', 'temple', 'ribs'], lms: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], seed: 47.5, floor: -36, tr: [1, 18, 12, .5], tq: [.75, 1, 1, 1.2], sun: [1, .7], light: [.95, .6], mesas: 20, spires: 46, arches: 8, jel: 6, isles: 14, whale: 1, locks: [0, 0, 0, 0, 0, 0], T: [0, 0, 0],
+    intro: 'Follow the tide road. Gather glowfish and fly them through rings: every cash-in lifts the sun. When the sun sets, the run is over.' }
 ];
+const RUNI = DIVES.findIndex(d => d.run);
 const DIVE_T = 360; let WR = 440;  // seconds per dive, playable radius (free swim is wider)
 const KEYC = [[.3, .95, 1], [.85, .45, 1], [1, .8, .2]], KEYN = ['cyan', 'violet', 'gold'];
 let rs = 1; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647, rr = (a, b) => a + (b - a) * rnd();
 let D = DIVES[0];
+// ------------------------------------------------------------------ Tide Run state (shapes fixed in lt_features/tiderun_contract.md)
+var RUN = { on: 0, light: 90, lightMax: 120, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: 0, runs: 0,
+  grace: 0, rings: 0, first: 0, dusk: 0, shown: 90, gain: 0, gainT: 0, res: null };  // extras: grace (Last light s left), rings (cash-ins), first (run 1 ever), shown (the sun gauge, eased)
+var MOD = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0, windTail: 5, restLight: 1 };  // gift knobs (runmeta.js writes them; windTail, restLight are its perks); ls.js reads them at the existing knob sites, only when D.run
+const MOD0 = Object.assign({}, MOD);  // the defaults, restored at every run start
+// ?nolightloss (and ?auto unless ?lightloss): the sun never sets, so autopilot recordings keep going; ?auto&lightloss measures real runs
+const NOLL = Q.has('nolightloss') || (AUTO && !Q.has('lightloss'));
+// --light-- the light meter as pure functions: tools/tiderun/harness.js cuts this block out and simulates run lengths with it
+// The sun is the run's clock: it sinks by `drain` s per s and every cash-in lifts it. Rest beats and dusk (< 15 s) drain slower so a struggling
+// player gets a fair last chance; each zone (a full beat cycle) drains 20% faster. Hazards take fish, darkness takes light: cuts cost no light.
+// Every light constant lives here (the verifier's light_sim.mjs re-simulates from this table; keys follow its CONTRACT names):
+//   start/cap: starting and maximum light (s); refill = clamp(refA + refB·tail, refMin, refMax) × gold on gold (×4 grotto) rings × restLight (perk) on rest beats;
+//   graze: s per graze; drainZ: extra drain per zone; first: drain factor for run 1 ever (which also holds the sun until its first cash-in);
+//   rest, dusk: drain factors on rest beats and below duskAt s; swTail/swT: "Last light" needs a tail this long and gives this many s;
+//   lpcMax, drainMin, perFishMax: caps on the stacked gift multipliers (MOD.lightPerCash, MOD.drain, MOD.perFish)
+const LIGHT = { start: 90, cap: 120, refA: 2, refB: .6, refMin: 4, refMax: 25, gold: 2, graze: 1, cut: 0, base: 1, drainZ: .2, first: .8, rest: .5, dusk: .7, duskAt: 15, swTail: 5, swT: 8,
+  lpcMax: 1.2, drainMin: .85, perFishMax: 1.15 };
+function lightGain(n, m, mod, rest) { return clamp(LIGHT.refA + LIGHT.refB * n, LIGHT.refMin, LIGHT.refMax) * Math.min(mod.lightPerCash, LIGHT.lpcMax) * (m >= 2 ? LIGHT.gold : 1) * (rest ? mod.restLight || 1 : 1); }
+function lightDrain(light, zone, beat, hazMul, firstRun, mod) { return LIGHT.base * Math.max(mod.drain, LIGHT.drainMin) * (1 + LIGHT.drainZ * (zone - 1)) * hazMul * (beat === 'rest' || beat === 'rest2' ? LIGHT.rest : 1) * (light < LIGHT.duskAt ? LIGHT.dusk : 1) * (firstRun ? LIGHT.first : 1); }
+// without game/road.js the beats come from the distance swum: one cycle (a zone) is rest, build, peak, rest, peak, ~2 min at run speed
+const FBEAT = [['rest', 450], ['build', 550], ['peakA', 500], ['rest2', 400], ['peakB', 500]], FCYC = 2400;
+function fallbackBeat(d) { const z = Math.floor(d / FCYC), r = d - z * FCYC; let a = 0; for (const [b, L] of FBEAT) { a += L; if (r < a) return { beat: b, zone: z + 1, biome: b === 'peakA' ? 'canyon' : b === 'peakB' ? 'cave' : b === 'build' ? 'spires' : 'open' }; } return { beat: 'peakB', zone: z + 1, biome: 'cave' }; }
+// --/light--
 
 // world content of the current dive
 const MAXW = 800, MAXT = 140, MAXL = 200, NR = 40, MAXJ = 40;
@@ -145,16 +174,16 @@ const MNT = [0, 1, 2, 3, 4].map(() => ({ on: 0 })), MG = { on: 0, cd: 25 }, MANT
 function mantaSpawn(near) { MG.met = 0; const a = G.yaw + (Math.random() - .5) * (near ? .8 : 2.6), d = near ? 70 + Math.random() * 30 : 230 + Math.random() * 60; MG.x = G.x + Math.sin(a) * d; MG.z = G.z + Math.cos(a) * d;
   const sp = near ? 60 : 160, tx = G.x + (Math.random() - .5) * sp, tz = G.z + (Math.random() - .5) * sp; MG.h = Math.atan2(tx - MG.x, tz - MG.z); MG.v = 4.5 + Math.random() * 2; MG.by = -12 - Math.random() * 10; MG.y = MG.by; MG.ph = Math.random() * 9; MG.on = 1; MG.bk = 0;
   const n = Math.random() < .45 ? 1 : Math.random() < .6 ? 2 : 3; const OFF = [[0, 0, 0], [-7, -9, 1.5], [8, -11, -1], [-14, -19, .5], [15, -21, 2]];
-  MNT.forEach((m, k) => { m.on = k < n ? 1 : 0; m.o = OFF[k]; m.x = MG.x; m.y = MG.y; m.z = MG.z; m.h = MG.h; m.bk = 0; m.lag = .6 + Math.random() * .6; }); }
+  MNT.forEach((m, k) => { if (m.dark || m.wr) return; m.on = k < n ? 1 : 0; m.o = OFF[k]; m.x = MG.x; m.y = MG.y; m.z = MG.z; m.h = MG.h; m.bk = 0; m.lag = .6 + Math.random() * .6; }); }
 function mantasFree(dt) {
   if (!MG.on) { MG.cd -= dt; if (MG.cd <= 0) { MG.cd = MANTA_EVERY; if (Math.random() < MANTA_CHANCE) mantaSpawn(); } }
   else { const ax = MG.x + Math.sin(MG.h) * 30, az = MG.z + Math.cos(MG.h) * 30, h0 = MG.h; // weave, steer round high ground
     if (gy(ax, az) > MG.y - 6) MG.h += dt * .8; else MG.h += Math.sin(G.t * .23 + MG.ph) * .22 * dt;
     MG.bk += (Math.max(-.55, Math.min(.55, -(MG.h - h0) / Math.max(dt, 1e-3) * 2.2)) - MG.bk) * Math.min(1, dt * 2);
     MG.x += Math.sin(MG.h) * MG.v * dt; MG.z += Math.cos(MG.h) * MG.v * dt; MG.y += (Math.max(MG.by + Math.sin(G.t * .35 + MG.ph) * 2.5, Math.min(-8, gy(MG.x, MG.z) + 6)) - MG.y) * Math.min(1, dt * .6);
-    if (Math.hypot(MG.x - G.x, MG.z - G.z) > 430) { MG.on = 0; MG.cd = MANTA_EVERY; MNT.forEach(m => m.on = 0); }
+    if (Math.hypot(MG.x - G.x, MG.z - G.z) > 430) { MG.on = 0; MG.cd = MANTA_EVERY; MNT.forEach(m => { if (!m.dark && !m.wr) m.on = 0; }); }
     const sh = Math.sin(MG.h), ch = Math.cos(MG.h);
-    for (const m of MNT) { if (!m.on) continue; const tx = MG.x + ch * m.o[0] + sh * m.o[1], tz = MG.z - sh * m.o[0] + ch * m.o[1], ty = MG.y + m.o[2] + Math.sin(G.t * .5 + m.lag * 7) * .8, k = Math.min(1, dt * m.lag * 1.5);
+    for (const m of MNT) { if (!m.on || m.dark || m.wr) continue; const tx = MG.x + ch * m.o[0] + sh * m.o[1], tz = MG.z - sh * m.o[0] + ch * m.o[1], ty = MG.y + m.o[2] + Math.sin(G.t * .5 + m.lag * 7) * .8, k = Math.min(1, dt * m.lag * 1.5);
       const px = m.x, pz = m.z; m.x += (tx - m.x) * k; m.z += (tz - m.z) * k; m.y += (ty - m.y) * k; const vx = m.x - px, vz = m.z - pz; if (vx * vx + vz * vz > 1e-6) m.h = Math.atan2(vx, vz); m.bk += (MG.bk - m.bk) * Math.min(1, dt * 1.5); } } }
 function freeJellies(px, pz) { const ci = Math.floor(px / CELL), cj = Math.floor(pz / CELL), F = [];
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let f = 0; f < 2; f++) { const i = ci + a, j = cj + b; cellRng(i * 29 + 1 + f * 7, j * 31 + 7); if (rnd() > .55) continue; const x = (i + rr(.1, .9)) * CELL, z = (j + rr(.1, .9)) * CELL;
@@ -167,12 +196,14 @@ function findIsland(px, pz) { const ci = Math.floor(px / CELL), cj = Math.floor(
   SPOTS.length = 0; SPOTS.push(...keep); return best; }
 function buildEndless(px, pz) {
   const ci = Math.floor(px / CELL), cj = Math.floor(pz / CELL); cellKey = ci + ',' + cj;
-  PRM.length = 0; MESAS.length = 0; GROT.length = 0; CAVES.length = 0; SPOTS.length = 0; MARKS.length = 0; LMK.length = 0; LMR.length = 0; LMF.length = 0;
+  PRM.length = 0; MESAS.length = 0; GROT.length = 0; CAVES.length = 0; SPOTS.length = 0; MARKS.length = 0; LMK.length = 0; LMR.length = 0; LMF.length = 0; CSYS.length = 0; ISL.length = 0;
   SPOTS.push({ x: 0, z: 0, r: 70 }, { x: FX.sx, z: FX.sz, r: 40 }, { x: FX.fx, z: FX.fz, r: 30 });
   SHIPB = { x: FX.sx, z: FX.sz, y: D.floor + 2, yaw: .8 }; MARKS.push({ x: FX.sx, z: FX.sz, yaw: .8, kind: 'ship' }, { x: FX.fx, z: FX.fz, yaw: 2.1, kind: 'fluke' });
   const cells = []; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) cells.push([ci + a, cj + b]);
+  // Tide Run: the road's set pieces and caves go in first; it may push SPOTS along its corridor so the generic fill below keeps off it
+  if (D.run && ROAD && ROAD.build) ROAD.build(px, pz);
   // rare islands: big seamounts that rise through the surface
-  ISL.length = 0; for (const [i, j] of cells) { const I = islandAt(i, j); if (I) { ISL.push(I); SPOTS.push({ x: I[0], z: I[1], r: I[2] * 1.35 }); } }
+ for (const [i, j] of cells) { const I = islandAt(i, j); if (I) { ISL.push(I); SPOTS.push({ x: I[0], z: I[1], r: I[2] * 1.35 }); } }
   LMA = 0;
   for (const [i, j] of cells) { cellRng(i, j); const p = cellSpot(i, j, 70, 70); if (!p || rnd() < .15) continue; SPOTS.push({ x: p.x, z: p.z, r: 45 }); const yaw = rnd() * TAU, k = rnd() * 13 | 0;
     if (k < 10) landmark(k, p.x, p.z, yaw); else markAt(['arch', 'temple', 'ribs'][k - 10], p.x, p.z, yaw); }
@@ -183,7 +214,8 @@ function buildEndless(px, pz) {
     for (let k = 0, n = 6 + (rnd() * 6 | 0); k < n; k++) { const p = cellSpot(i, j, 8, 5); if (!p) continue; SPOTS.push({ x: p.x, z: p.z, r: 3 }); prim(5, p.x, 0, p.z, D.floor + rr(12, 34), rr(1.4, 2.8), rr(-2, 2), 0); }
     for (let k = 0, n = rnd() * 2.5 | 0; k < n; k++) { const p = cellSpot(i, j, 20, 20); if (!p) continue; SPOTS.push({ x: p.x, z: p.z, r: 12 }); prim(4, p.x, D.floor + rr(2, 8), p.z, rr(8, 14), rr(1.6, 2.6), 0, rnd() * TAU); }
     for (let k = 0, n = rnd() * 3.5 | 0; k < n; k++) { const p = cellSpot(i, j, 18, 15); if (!p) continue; SPOTS.push({ x: p.x, z: p.z, r: 8 }); prim(2, p.x, rr(-24, -12), p.z, rr(4, 7), rr(2.2, 3.2), rr(4, 7), rnd() * 3); } }
-  CSYS.length = 0; for (const [i, j] of cells) caveSystem(i, j); CSYS.sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)); while (CSYS.length > 8) CSYS.pop();
+  for (const [i, j] of cells) caveSystem(i, j); if (D.run && ROAD && ROAD.post) ROAD.post(px, pz);  // optional: the road prunes generic pieces that ended up on it
+  CSYS.sort((a, b) => (b.road ? 1 : 0) - (a.road ? 1 : 0) || Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)); while (CSYS.length > 8) CSYS.pop();  // road caves (road: 1) keep their slots
   { let ns = 0; for (let k = 0; k < CSYS.length; k++) { ns += CSYS[k].segs.length; if (ns > 96) { CSYS.length = k; break; } } }
   // keep the six caves nearest the manta (the tunnel table holds six)
   if (GROT.length > 6) { const o = GROT.map((g, k) => [Math.hypot(g.x - px, g.z - pz), k]).sort((a, b) => a[0] - b[0]).slice(0, 6).map(v => v[1]); const G2 = o.map(k => GROT[k]), C2 = o.map(k => CAVES[k]); GROT.length = 0; CAVES.length = 0; GROT.push(...G2); CAVES.push(...C2); }
@@ -328,6 +360,7 @@ function buildGMAP(di, px = 0, pz = 0) {
   g.reg.push(D.cx || [0, 0, 0, 0]); for (const L of [...LMK, ...MARKS].sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)).slice(0, 15)) g.reg.push([L.x, L.z, 46, 0]);  // kelp keeps clear of landmarks
   for (const p of PRM) g.prm.push(p.x, p.y, p.z, p.k, p.b0, p.b1, p.b2, p.yaw);
   for (const c of CAVES) for (const q of c) g.gul.push(q);
+  if (D.run && ROAD && ROAD.gmap) ROAD.gmap(g);  // the road's segment table for the renderer's biome weights
   if (D.free || CSYS.length) { g.cav = []; g.cvh = []; g.caves = []; g.isl = D.free ? ISL.slice(0, 4) : []; g.cvr = []; for (const C of CSYS) { g.cvr.push([g.cav.length / 8, C.segs.length]); for (const q of C.segs) g.cav.push(...q); g.cvh.push([C.x, C.y, C.z, C.R + 30]); g.caves.push(C.b); } }
   return g;
 }
@@ -336,7 +369,8 @@ const gy = (x, z) => A && A.hS ? A.hS(x, z, 0) : D.floor;
 function populate() {
   rs = 777 + G.di * 131; nW = 0; RINGS.length = 0; JEL.length = 0; KEYS.length = 0; JFIELDS.length = 0;
   const taken = SPOTS.slice();
-  if (D.free) { SCH.length = 0; freeJellies(G.x, G.z); return; }
+  if (D.run) { SCH.length = 0; CELLS.clear(); RUNX.length = 0; return; }  // Tide Run streams its content per cell (runCells / runStream)
+  if (D.free && !D.run) { SCH.length = 0; freeJellies(G.x, G.z); return; }
   // white rings scattered at varied heights; gold rings in tight spots (between spires, inside arches)
   for (let i = 0; i < 6; i++) { for (let tr = 0; tr < 30; tr++) { const p = spot(60, WR - 30, taken, 30), a = rnd() * TAU, nx = Math.cos(a), nz = Math.sin(a); let y = Math.min(-11, gy(p.x, p.z) + rr(8, 20)), ok = false;
       for (let up = 0; up < 5 && y <= -9; up++) { if (ringClear(p.x, y, p.z, nx, nz, 5)) { ok = true; break; } y += 2.5; }
@@ -376,6 +410,70 @@ function populate() {
   GROT.forEach(gt => { if (gt.lock === 0 || gt.lock === 3) return; for (let c = 0; c < (gt.lock === 2 ? 2 : 1); c++) { let p, y; for (let t = 0; t < 60; t++) { p = spot(60, WR - 30, [], 0); if (Math.hypot(p.x - gt.x, p.z - gt.z) > 180) break; }
       const g0 = gy(p.x, p.z); y = rnd() < .4 ? Math.min(-8, g0 + rr(18, 26)) : g0 + rr(1.5, 3); for (let k = 0; k < 14 && (sdf(p.x, y, p.z) < 1.6 || hardDist(p.x, y, p.z) < 1.6); k++) y = Math.min(-7, y + 1.5); KEYS.push({ t: [0, 0, 2, 1][gt.lock], x: p.x, y, z: p.z, taken: 0, seen: 0 }); } });
 }
+
+// ------------------------------------------------------------------ Tide Run content streaming
+// Every 600 m cell of the 3×3 window owns a list of items (fish strings, rings, hazard sites), made once when the cell enters the window:
+// from the road's spots(ci, cj), or without the road from the SCH fish-string patterns and white rings, plus the generic fill's landmark gold rings
+// and fish lines (LMR/LMF) and the mesa grottos' ×4 rings. Items only become real fish and rings within ~230 m (the renderer's height window
+// is valid there; its collision grid only within ~120 m, so fish and rings are checked again at 110 m) and are dropped beyond ~330 m. That
+// keeps the fixed buffers (MAXW 800 fish, NR - 1 = 39 drawn rings) from filling up, without resetting what the player is swimming through.
+const CELLS = new Map(), RUNX = [];  // RUNX: items tied to no cell (starter line, golden shoals, Last light rings, the whale ring)
+let runSt = 0; const MAT_IN = 230, MAT_OUT = 330, SETTLE = 110;
+function runCells() { const ci = Math.floor(G.x / CELL), cj = Math.floor(G.z / CELL), keep = new Set();
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const i = ci + a, j = cj + b, k = i + ',' + j; keep.add(k); if (!CELLS.has(k)) CELLS.set(k, { i, j, items: cellItems(i, j) }); }
+  for (const [k, c] of CELLS) if (!keep.has(k)) { for (const it of c.items) itemOff(it); CELLS.delete(k); }
+  if (HAZ && HAZ.build) { const S = []; for (const c of CELLS.values()) for (const it of c.items) if (it.k === 'haz') S.push(it.sp); HAZ.build(S); } }
+function cellItems(i, j) { const L = [], inC = (x, z) => Math.floor(x / CELL) === i && Math.floor(z / CELL) === j, mid = pts => { let x = 0, z = 0; for (const p of pts) { x += p[0]; z += p[2]; } return [x / pts.length, z / pts.length]; };
+  const rs0 = rs; cellRng(i * 41 + 13, j * 43 + 17);
+  if (ROAD && ROAD.spots) { for (const q of ROAD.spots(i, j) || []) {
+      if (q.k === 'fish' && q.pts && q.pts.length) { const c = mid(q.pts); L.push({ k: 'fish', pts: q.pts, x: c[0], z: c[1], road: 1 }); }
+      else if (q.k === 'ring') { const l = Math.hypot(q.nx || 0, q.nz || 0) || 1; L.push({ k: 'ring', x: q.x, y: q.y, z: q.z, nx: (q.nx || 0) / l, nz: (q.nz == null ? 1 : q.nz) / l, rad: q.rad || 5, m: q.m || 1, road: 1 }); }
+      else if (q.k === 'haz') L.push({ k: 'haz', sp: q }); } }
+  else { // fallback: fish strings (arcs, waves, rising humps) and white rings, kept off the generic set pieces by SPOTS
+    for (let k = 0, n = 7 + (rnd() * 4 | 0); k < n; k++) { const p = cellSpot(i, j, 25, 20); if (!p) continue; L.push({ k: 'fish', gen: [p.x, p.z, rnd() * TAU, 10 + (rnd() * 9 | 0), rnd(), rr(3, 12), rr(3, 9)], x: p.x, z: p.z }); }
+    for (let k = 0, n = 3 + (rnd() * 2 | 0); k < n; k++) { const p = cellSpot(i, j, 40, 30); if (!p) continue; const a = rnd() * TAU; L.push({ k: 'ring', x: p.x, z: p.z, nx: Math.cos(a), nz: Math.sin(a), rad: 5, m: 1, dy: rr(8, 18), open: 1 }); } }
+  for (const R of LMR) if (inC(R.x, R.z)) L.push({ k: 'ring', x: R.x, y: R.y, z: R.z, nx: R.nx, nz: R.nz, rad: R.rad, m: 2, lm: 1 });
+  for (const pts of LMF) { const c = mid(pts); if (!inC(c[0], c[1])) continue; const P2 = []; for (let k = 0; k + 1 < pts.length; k++) { const a = pts[k], b = pts[k + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); for (let d = 0; d < l; d += 2.4) { const u = d / l; P2.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]); } } L.push({ k: 'fish', pts: P2, x: c[0], z: c[1], lm: 1 }); }
+  for (const gt of GROT) { if (gt.cave || !inC(gt.mx, gt.mz)) continue; const a = gt.pts[2], b = gt.pts[3], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1, P2 = [];
+    L.push({ k: 'ring', x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, z: (a[2] + b[2]) / 2, nx: (b[0] - a[0]) / l, nz: (b[2] - a[2]) / l, rad: 3, m: 4, cave: 1 });
+    const c = gt.pts; for (let q = 0; q < 5; q++) { const A = c[q], B = c[q + 1], ll = Math.hypot(B[0] - A[0], B[2] - A[2]); for (let d = 3; d < ll - 2; d += 2.6) { const u = d / ll; P2.push([A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u - 1.5, A[2] + (B[2] - A[2]) * u]); } }
+    L.push({ k: 'fish', pts: P2, x: gt.mx, z: gt.mz, cave: 1 }); }
+  rs = rs0; return L; }
+// a ring in open water also needs its whole rim above the real top surface (gy is the lowest floor, a cave floor over a cave)
+function ringOpen(x, y, z, nx, nz, r, mg) { if (!ringClear(x, y, z, nx, nz, r, mg)) return false; const e = ringExt(r), sx = -nz, sz = nx;
+  for (let k = 0; k < 12; k++) { const a = k / 12 * TAU, px = x + sx * Math.cos(a) * e, py = y + Math.sin(a) * e, pz = z + sz * Math.cos(a) * e; if (topY(px, pz) > py - .5) return false; } return true; }
+function fishPts(it) { if (!it.gen) return it.lm ? it.pts.map(p => [p[0], Math.min(-7, Math.max(gy(p[0], p[2]) + 1.5, p[1])), p[2]]) : it.pts;
+  const [px, pz, a, n, pat, dy, A2] = it.gen, base = topY(px, pz) + dy, P2 = [];
+  for (let k = 0; k < n; k++) { const u = k / (n - 1), along = (u - .5) * n * 2.3, side = pat < .4 ? Math.sin(u * Math.PI * 1.6) * A2 : pat < .7 ? Math.cos(u * 6) * 3 : 0, x = px + Math.cos(a) * along - Math.sin(a) * side, z = pz + Math.sin(a) * along + Math.cos(a) * side;
+    P2.push([x, Math.min(-7, Math.max(topY(x, z) + 2, base + (pat >= .7 ? Math.sin(u * Math.PI) * 7 : 0))), z]); } return P2; }
+// where a ring item fits: [y, radius] or null. MOD.ringRad scales the radius at placement
+function ringFit(it) { const r0 = it.rad * MOD.ringRad;
+  if (it.cave) return [it.y, r0];  // grotto chamber rings sit inside the rock by design
+  if (it.open) { let y = Math.min(-11, topY(it.x, it.z) + it.dy); for (let up = 0; up < 5 && y <= -9; up++, y += 2.5) if (ringOpen(it.x, y, it.z, it.nx, it.nz, r0)) return [y, r0]; return null; }
+  for (const f of [1, .85, .7]) { const rad = r0 * f, y0 = Math.min(it.y, RSURF - ringExt(rad) - .2); for (const dy of [0, 1.5, -1.5, 3, -3, 4.5, -4.5]) if (ringClear(it.x, y0 + dy, it.z, it.nx, it.nz, rad, it.lm ? .5 : 1.2)) return [y0 + dy, rad]; }
+  return null; }
+function itemOn(it) { it.on = 1;
+  if (it.k === 'fish') { const P2 = fishPts(it); if (nW + P2.length > MAXW) { it.on = 0; return; } const i0 = nW; for (const p of P2) addFish(p[0], p[1], p[2]); const n = nW - i0; if (!n) { it.on = 0; it.used = 1; return; } it.sch = { x: it.x, z: it.z, i0, n, y: WF[i0 * 4 + 1] }; SCH.push(it.sch); return; }
+  if (RINGS.length >= NR - 1) { it.on = 0; return; } const f = ringFit(it); if (!f) { it.on = 0; it.used = 1; return; }
+  const R = { x: it.x, y: f[0], z: it.z, nx: it.nx, ny: 0, nz: it.nz, rad: f[1], m: it.m, it }; RINGS.push(R); it.R = R; }
+function fishCut(i0, n) { WF.copyWithin(i0 * 4, (i0 + n) * 4, nW * 4); WS.copyWithin(i0, i0 + n, nW); nW -= n; for (const S of SCH) if (S.i0 > i0) S.i0 -= n; }
+function itemOff(it) { if (!it.on) return; it.on = 0; it.settled = 0;
+  if (it.sch) { fishCut(it.sch.i0, it.sch.n); const k = SCH.indexOf(it.sch); if (k >= 0) SCH.splice(k, 1); it.sch = null; }
+  if (it.R) { const k = RINGS.indexOf(it.R); if (k >= 0) RINGS.splice(k, 1); if (RUN.wr === it.R) RUN.wr = null; it.R = null; } }
+// once the collision grid covers it: lift fish out of rock the height map could not see, nudge or drop rings that clip something
+function settle(it) { it.settled = 1;
+  if (it.sch) { for (let i = it.sch.i0; i < it.sch.i0 + it.sch.n; i++) { const o = i * 4; let y = WF[o + 1]; for (let k = 0; k < 12 && (sdf(WF[o], y, WF[o + 2]) < 1.3 || hardDist(WF[o], y, WF[o + 2]) < 1); k++) y = Math.min(-6, y + 1.5); WF[o + 1] = y; } return; }
+  const R = it.R; if (!R || it.cave || it.lm || R.gone) return; for (let k = 0; k < 4; k++, R.y += 2.5) if (R.y + ringExt(R.rad) <= RSURF && ringClear(R.x, R.y, R.z, R.nx, R.nz, R.rad, .8)) return;
+  itemOff(it); it.used = 1; }
+// register what starterRun just added (a fish line from index i0, rings from index r0) as cell-less items
+function runAdopt(i0, r0) { if (nW > i0) { const sch = { x: (WF[i0 * 4] + WF[(nW - 1) * 4]) / 2, z: (WF[i0 * 4 + 2] + WF[(nW - 1) * 4 + 2]) / 2, i0, n: nW - i0, y: WF[i0 * 4 + 1] }; SCH.push(sch); RUNX.push({ k: 'fish', once: 1, on: 1, settled: 1, sch, x: sch.x, z: sch.z }); }
+  for (let r = r0; r < RINGS.length; r++) { const R = RINGS[r], it = { k: 'ring', once: 1, on: 1, settled: 1, R, x: R.x, z: R.z }; R.it = it; RUNX.push(it); } }
+function dropFarRing() { let k = -1, bd = -1; for (let r = 0; r < RINGS.length; r++) { const R = RINGS[r], d = Math.hypot(R.x - G.x, R.z - G.z); if (d > bd && !R.last && R !== RUN.wr) { bd = d; k = r; } } if (k < 0) return; const R = RINGS[k]; if (R.it) { itemOff(R.it); R.it.used = 1; } else RINGS.splice(k, 1); }
+function runStream(dt, force) { runSt -= dt; if (runSt > 0 && !force) return; runSt = .25;
+  for (let r = RINGS.length - 1; r >= 0; r--) { const R = RINGS[r]; if (R.gone && G.t - R.gone > 1.5) { RINGS.splice(r, 1); if (R.it) { R.it.on = 0; R.it.R = null; R.it.used = 1; } if (RUN.wr === R) RUN.wr = null; } }  // a used ring stays used for this run
+  const f = it => { if (it.k === 'haz' || it.used) return; const d = Math.hypot(it.x - G.x, it.z - G.z);
+    if (!it.on) { if (d < MAT_IN && !it.once) itemOn(it); } else if (d > MAT_OUT) { itemOff(it); if (it.once) it.used = 1; } else if (!it.settled && d < SETTLE) settle(it); };
+  for (const c of CELLS.values()) for (const it of c.items) f(it); for (const it of RUNX) f(it); for (let k = RUNX.length - 1; k >= 0; k--) if (RUNX[k].used) RUNX.splice(k, 1); }
 
 const BOOT = null;
 if (Q.has('debug')) addEventListener('error', e => { const l = document.querySelector('#ld'); if (l) l.textContent += ' [err: ' + e.message + ' @' + e.lineno + ']'; });
@@ -487,10 +585,10 @@ function musicStep(t) {
 }
 function musicTick(dt) {
   if (!AU.on) return; const c = AU.ctx, now = c.currentTime;
-  MS.lay = G.st !== 'play' ? 0 : D.free ? 1 : G.n >= 18 || G.v > 22 ? 2 : G.n >= 5 ? 1 : 0;
+  MS.lay = G.st !== 'play' ? 0 : D.free && !D.run ? 1 : G.n >= 18 || G.v > 22 ? 2 : G.n >= 5 ? 1 : 0; if (D.run && (RUN.beat === 'rest' || RUN.beat === 'rest2')) MS.lay = Math.min(MS.lay, 1);  // calm water, calm music
   if (MS.next < now) MS.next = now + .05;
   while (MS.next < now + .25) { musicStep(MS.next); MS.next += S16; }
-  if (AU.f) AU.f.frequency.setTargetAtTime(400 + Math.min(G.n, 50) * 30, now, .6);
+  if (AU.f) AU.f.frequency.setTargetAtTime(D.run && (RUN.dusk || G.st === 'runover') ? 240 : 400 + Math.min(G.n, 50) * 30, now, .6);  // dusk closes the low-pass
 }
 
 // ------------------------------------------------------------------ state
@@ -517,7 +615,9 @@ function dropTail(i) { TF.copyWithin(i * 3, i * 3 + 3, G.n * 3); TT.copyWithin(i
 function loseKeys(k) { for (let i = k; i < G.n; i++) if (TT[i]) { const K2 = KEYS[TT[i] - 1]; if (K2.taken === 1) K2.taken = 0; TT[i] = 0; } }  // LF: x,y,z,vx,vy,vz,age,mode(0 loose,1 flying)
 function addLoose(x, y, z, vx, vy, vz, mode) { if (nL >= MAXL) return; const o = nL * 8; LF[o] = x; LF[o + 1] = y; LF[o + 2] = z; LF[o + 3] = vx; LF[o + 4] = vy; LF[o + 5] = vz; LF[o + 6] = 0; LF[o + 7] = mode; nL++; }
 function killLoose(i) { nL--; if (i !== nL) LF.copyWithin(i * 8, nL * 8, nL * 8 + 8); }
-const sp = () => swim().base + Math.min(G.n, 40) * swim().per;  // per-swimmer base speed and gain per fish
+const sp = () => swim().base + Math.min(G.n, 40) * swim().per * (D.run ? Math.min(MOD.perFish, LIGHT.perFishMax) : 1);  // per-swimmer base speed and gain per fish (the gift is capped: caves are sized for this speed)
+// gift knobs (MOD) apply only in Tide Run; elsewhere these return the original constants
+const stkCap = () => D.run ? MOD.streakCap : 4, cdm = () => D.run ? MOD.cdMul : 1, lwin = () => D.run ? MOD.looseWin : 1;
 const fwd = [0, 0, 1];
 
 // ------------------------------------------------------------------ collisions (analytic hard objects; the terrain is soft)
@@ -544,8 +644,11 @@ function hardDist(x, y, z) {
   if (CSYS.length) { const e = spikeDist(x, y, z); if (e < d) { d = e; HDI = 6000 + (Math.floor(x / 6) & 255) * 256 + (Math.floor(z / 6) & 255); } }
   if (SHIPB) { const lx0 = x - SHIPB.x, lz0 = z - SHIPB.z, c = Math.cos(SHIPB.yaw), s = Math.sin(SHIPB.yaw), along = lx0 * s + lz0 * c, side = lx0 * c - lz0 * s;
     const qa = Math.abs(along) - 17, qs = Math.abs(side) - 4.2, qy = Math.abs(y - SHIPB.y - 1) - 4; const e = Math.hypot(Math.max(qa, 0), Math.max(qs, 0), Math.max(qy, 0)) + Math.min(Math.max(qa, qs, qy), 0); if (e < d) d = e; }
+  if (D.run && HAZ && HAZ.dist) { const e = HAZ.dist(x, y, z); if (e < d) { d = e; HDI = 9000 + (HAZ.id | 0); } }
   return d;
 }
+// hardDist caches nothing (PRM is scanned every call), so moving boulders need no refresh; kept for hazards.js per the contract
+function hardDirty() {}
 // the renderer's hash, so stalactites and stalagmites collide exactly where they are drawn
 const hu = x => { let v = (Math.imul(x >>> 0, 747796405) + 2891336453) >>> 0; v = Math.imul(((v >>> ((v >>> 28) + 4)) ^ v) >>> 0, 277803737) >>> 0; return ((v >>> 22) ^ v) >>> 0; };
 const h3 = (x, y, z) => hu((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0) * 2.3283064e-10;
@@ -588,37 +691,40 @@ function profBench() { if (PHONE_RES || LS.get('profAuto', null) || (ST.prof && 
     LS.set('profAuto', { pick, ms: +r.median.toFixed(1), was: cur });
     if (pick === 'pc' && cur === 'pc' && !ST.qUser && r.median < 15 && ST.q < 1) { ST.q = 1; LS.set('set', ST); }  // a fast PC starts on Medium from the next launch; High stays the player's choice
     if (pick !== cur && G.st === 'menu') { const l = $('#ld'); l.innerHTML = 'This device suits <b>' + (pick === 'pc' ? 'PC' : 'Phone') + '</b> graphics. '; const b = document.createElement('button'); b.textContent = 'Switch now'; b.onclick = () => location.reload(); l.appendChild(b); } }, 4500); }
-async function startDive(i) { endlessSubmit(); if (NOGPU) return;
+// retry (Tide Run only): back to the start of today's tide road through the streaming path (A.content, no regen); CrazyGames gameplay stays on
+async function startDive(i, retry) { if (D && D.run && RUN.on) runBank('quit'); endlessSubmit(); if (NOGPU) return; retry = retry && DIVES[i].run ? 1 : 0;
   if (!A) { pendingDive = i; G.st = 'loading'; scr('#load'); $('#ldt').textContent = 'Waking the sea… (first start compiles the graphics, it is much quicker next time)'; return; }
-  G.di = i; if (worldDive !== i || !worldFull) { G.st = 'loading'; cgTick(); cg('loadingStart'); scr('#load'); $('#ldt').textContent = 'Shaping ' + DIVES[i].n + '…'; G.regenning = 1;
-    const g = buildGMAP(i); const r = await A.regen(g, 0, 0); A.hS = r.hS; A.SDG = r.SDG; worldDive = i; worldFull = true; G.regenning = 0; cg('loadingStop'); } else buildDive(i);
+  G.di = i; G.keepCG = retry; if (DIVES[i].run && ROAD && ROAD.reset) ROAD.reset(DSEED);  // the road shapes the terrain, so it exists before the world is built
+  if (worldDive !== i || !worldFull) { G.st = 'loading'; cgTick(); cg('loadingStart'); scr('#load'); $('#ldt').textContent = 'Shaping ' + DIVES[i].n + '…'; G.regenning = 1;
+    const g = buildGMAP(i); const r = await A.regen(g, 0, 0); A.hS = r.hS; A.SDG = r.SDG; worldDive = i; worldFull = true; G.regenning = 0; cg('loadingStop'); } else if (DIVES[i].run && A.content) A.content(buildGMAP(i)); else buildDive(i);  // a run starts at the road start, wherever the last one ended
   D = DIVES[i];
   populate(); G.rTot = RINGS.length; G.bonusNext = 0; G.bonusTold = 0; G.bonusOn = 0; if (!D.free) { PROG.rtot[G.di] = RINGS.length; PROG.rings[G.di] = Math.min(PROG.rings[G.di] || 0, RINGS.length); PROG.secrets[G.di] = Math.min(PROG.secrets[G.di] || 0, GROT.length); saveProg(); } G.rDone = 0; G.cplTold = diveDone(G.di); for (const gt of GROT) { gt.open = gt.lock === 0 || gt.lock === 3; gt.seen = 0; gt.pearl = !D.free; } for (const L of LMK) L.told = 0; TT.fill(0); G.secrets = 0;
-  G.x = 0; G.z = 0; G.y = Math.min(-10, topY(0, 0) + 12); G.yaw = openHeading(0, G.y, 0, rnd() * TAU); G.vy = 0; G.starter = !D.free && !PROG.fd ? starterRun() : 0; drawMapBase(); if (D.free) { whaleSpawn(WHL[0], true); whaleSpawn(WHL[1], true); MG.on = 0; MG.cd = 25; MNT.forEach(m => m.on = 0); }
+  G.x = 0; G.z = 0; G.y = Math.min(-10, topY(0, 0) + 12); G.yaw = D.run ? startYaw() : openHeading(0, G.y, 0, rnd() * TAU); G.vy = 0; if (D.run) { G.dist = 0; startRun(); }
+  { const i0 = nW, r0 = RINGS.length; G.starter = (!D.free || D.run) && !PROG.fd && !retry ? starterRun() : 0; if (D.run) runAdopt(i0, r0); } drawMapBase(); if (D.free) { whaleSpawn(WHL[0], true); whaleSpawn(WHL[1], true); MG.on = 0; MG.cd = 25; MNT.forEach(m => m.on = 0); }
   swimStart(); G.hsDone = 0;
   G.n = 0; G.whth = 0; G.cutEv = 0; G.cutCd = 0; G.warn = 0; G.streak = 0; G.graze = 99; G.grazeCd = 0; G.grazes = 0; G.score = 0; G.cuts = 0; G.cash = 0; G.biggest = 0; G.pearls = 0; G.t = 0; G.v = 12; G.flare = 0; G.stun = 0; G.hurtT = 0; G.warned = 0; G.dist = 0; nL = 0; G.whth = 0;
   for (let k = 0; k < nW; k++) WS[k] = 0;
   crumbReset(); for (let k = 0; k < MAXT; k++) { TF[k * 3] = G.x; TF[k * 3 + 1] = G.y; TF[k * 3 + 2] = G.z; }
   CP[0] = G.x - Math.sin(G.yaw) * 9; CP[1] = G.y + 3; CP[2] = G.z - Math.cos(G.yaw) * 9;
   hudShow(true); updHud(true); hint('', 0);
-  $('#hud').classList.toggle('free', !!D.free);
+  $('#hud').classList.toggle('free', !!D.free && !D.run); $('#hud').classList.toggle('run', !!D.run);
   // one click from the menu to swimming: no briefing card. The loading screen stays up, with the chase camera already at the start,
   // until the renderer has built the terrain round the swimmer (so nothing pops in, and no cave is entered before its walls exist)
-  G.st = 'intro'; G.goT = performance.now(); G.goOk = 0; G.goSnap = null; scr('#load'); $('#ldt').textContent = 'Shaping ' + (D.free ? SEA_NAME : D.n) + '…';
+  G.st = 'intro'; G.goT = performance.now(); G.goOk = 0; G.goSnap = null; scr('#load'); $('#ldt').textContent = retry ? "Back to the start of today's tide road…" : 'Shaping ' + (D.free ? SEA_NAME : D.n) + '…';
 }
 function goPlay() { G.goT = 0; scr(null); G.st = 'play'; G.aimY = G.yaw; G.aimP = 0; G.aimT = 0; G.idle = 0; G.assist = 0; G.startT = performance.now(); CUR.t = -1e9; curStyle();
-  if (D.free) hint(SEA_NAME + ': a new sea every day. No clock: just swim and explore.', 6); else tutStart(); }
+  if (D.run) runGo(); else if (D.free) hint(SEA_NAME + ': a new sea every day. No clock: just swim and explore.', 6); else tutStart(); }
 // a new player's first dive (PROG.fd unset): a straight line of fish from the spawn into a gold ring ~150 m ahead, so the first
 // cash-in lands within ~15 s even hands-off. Tries a few headings near the open one; returns 1 when placed
-function starterRun() { const y0 = G.y;
-  for (const da of [0, .2, -.2, .4, -.4, .7, -.7]) { const a = G.yaw + da, fx = Math.sin(a), fz = Math.cos(a);
-    for (const d of [140, 120, 160, 100]) { const rx = fx * d, rz = fz * d; let ry = null;
+function starterRun(a0 = G.yaw, setYaw = 1, t0 = 12) { const y0 = G.y, ox = G.x, oz = G.z;
+  for (const da of [0, .2, -.2, .4, -.4, .7, -.7]) { const a = a0 + da, fx = Math.sin(a), fz = Math.cos(a);
+    for (const d of [140, 120, 160, 100]) { const rx = ox + fx * d, rz = oz + fz * d; let ry = null;
       for (const dy of [0, 2.5, -2.5, 5, -5, 7.5]) { const y = Math.min(y0 + dy, -11); if (ringClear(rx, y, rz, fx, fz, 5)) { ry = y; break; } }
       if (ry == null) continue; let ok = true;
-      for (let t = 8; t < d - 6 && ok; t += 3) { const u = t / d, x = fx * t, z = fz * t, y = y0 + (ry - y0) * u; if (sdf(x, y, z) < 3 || hardDist(x, y, z) < 3 || topY(x, z) > y - 2) ok = false; }
+      for (let t = 8; t < d - 6 && ok; t += 3) { const u = t / d, x = ox + fx * t, z = oz + fz * t, y = y0 + (ry - y0) * u; if (sdf(x, y, z) < 3 || hardDist(x, y, z) < 3 || topY(x, z) > y - 2) ok = false; }
       if (!ok) continue;
-      G.yaw = a; RINGS.push({ x: rx, y: ry, z: rz, nx: fx, ny: 0, nz: fz, rad: 5, m: 2, starter: 1 });
-      const N = 18; for (let k = 0; k < N; k++) { const t = 12 + (d - 22) * k / (N - 1), u = t / d; addFish(fx * t, y0 + (ry - y0) * u, fz * t); }
+      if (setYaw) G.yaw = a; RINGS.push({ x: rx, y: ry, z: rz, nx: fx, ny: 0, nz: fz, rad: 5, m: 2, starter: 1 });
+      const N = 18; for (let k = 0; k < N; k++) { const t = t0 + (d - t0 - 10) * k / (N - 1), u = t / d; addFish(ox + fx * t, y0 + (ry - y0) * u, oz + fz * t); }
       return 1; } }
   return 0; }
 // called every frame while the start is held: ready once two fresh renderer reports show nothing missing and nothing queued (5 s cap)
@@ -648,11 +754,93 @@ function finish() {
     i < 2 ? [['Next dive', () => startDive(i + 1)], endB, ['Retry', () => startDive(i)], ['Main menu', menu]] : [endB, ['Retry', () => startDive(i)], ['Main menu', menu]], 5);
   else card('The sun has set', stats + `<p>You needed <b>${T[0]}</b>. Payouts grow fast with tail length: one 40-fish cash-in (820) is worth more than ten 8-fish ones (360). Skip a ring to keep growing.</p>` + tmw, '', [['Try again', () => startDive(i)], endB, ['Main menu', menu]]);
 }
+// ------------------------------------------------------------------ Tide Run: one run on today's tide road, as long as the sun stays up
+const RE = (k, v) => { if (D.run && RUN.on && RUNMETA && RUNMETA.onEvent) RUNMETA.onEvent(k, v); };  // run events for gifts and objectives
+const zm = () => D.run ? 1 + .25 * (RUN.zone - 1) : 1;  // score multiplier per zone
+let runYaw0 = null;
+function runYaw(x = G.x, z = G.z) { const q = ROAD && ROAD.seg ? ROAD.seg(x, z) : null; return q && q.dir ? Math.atan2(q.dir[0], q.dir[1]) : null; }
+function startYaw() { const a = runYaw(0, 0); if (a != null) return a; if (runYaw0 == null) runYaw0 = openHeading(0, G.y, 0, rnd() * TAU); return runYaw0; }  // every run of the day starts the same way
+function runSeg() { const q = ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null; return q && q.beat ? q : fallbackBeat(G.dist); }
+function startRun() { Object.assign(MOD, MOD0);
+  Object.assign(RUN, { on: 1, light: LIGHT.start, lightMax: LIGHT.cap, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: PROG.best[RUNI] || 0, runs: PROG.runs || 0,
+    grace: 0, giftN: 0, giftAt: 0, rings: 0, first: PROG.runs ? 0 : 1, dusk: 0, gain: 0, gainT: 0, res: null, wr: null, pend: null, pendT: 0 });
+  for (const m of MNT) { m.dark = 0; m.wr = 0; m.on = 0; }
+  if (ROAD && ROAD.reset) ROAD.reset(DSEED); if (HAZ && HAZ.reset) HAZ.reset(); if (RUNMETA && RUNMETA.reset) RUNMETA.reset();  // RUNMETA applies shrine perks to RUN / MOD here
+  RUN.shown = RUN.light; CELLS.clear(); RUNX.length = 0; freeJellies(G.x, G.z); runCells();  // jellies first: hazards.js re-inserts its own into the free JEL slots
+  const q = runSeg(); RUN.beat = q.beat; RUN.biome = q.biome || 'open'; RUN.zone = Math.max(1, q.zone || 1); }
+// goPlay for a run: a retry teleported back to the road start, so seat the swimmer on the freshly streamed ground; then materialize content
+function runGo() { if (G.keepCG) { G.y = Math.min(-10, topY(G.x, G.z) + 12); crumbReset(); for (let k = 0; k < MAXT; k++) { TF[k * 3] = G.x; TF[k * 3 + 1] = G.y; TF[k * 3 + 2] = G.z; } } G.keepCG = 0; runStream(0, true);
+  if (RUN.first) hint((TOUCH ? (ST.tc === 1 ? 'Use the stick on the left to steer.' : 'Drag anywhere to steer.') : ST.mc ? 'Click, then steer with the mouse or WASD.' : 'Point the mouse where you want to swim, or use WASD.') + (G.starter ? ' Follow the glowing fish into the gold ring ahead!' : ' Swim into the glowing fish.'), 7, 1);
+  else hint("Today's tide road. Rings lift the sun: keep it up to keep swimming.", 5, 1); }
+const BEATN = { rest: 'Calm water', build: 'The reef rises', peakA: 'The narrows', rest2: 'Calm water', peakB: 'Into the deep' };
+const BIOMEN = { open: 'Open water', kelp: 'Kelp meadow', spires: 'Spire forest', arches: 'Arch field', isles: 'Floating isles', canyon: 'Canyon run', islands: 'Island chain', cave: 'The reef caves' };
+function runBeat(dt) { const q = runSeg(); RUN.s = q.s || 0; if (q.biome) RUN.biome = q.biome;
+  if (q.zone > RUN.zone) { RUN.zone = q.zone; RE('zone', q.zone); pop('ZONE ' + q.zone + '  ×' + zm(), '#7fffe0', 1); SFX.pearl(1); }  // zone 1 is the start: banners begin at zone 2
+  // a beat has to hold for a moment before it counts, so swimming along a boundary never flickers banners and events
+  if (q.beat === RUN.beat) { RUN.pend = null; return; } if (q.beat !== RUN.pend) { RUN.pend = q.beat; RUN.pendT = 0; return; } RUN.pendT += dt; if (RUN.pendT < .8) return;
+  const prev = RUN.beat; RUN.beat = q.beat; RUN.pend = null; onBeat(prev, q.beat); }
+// beat events (the sawtooth): a golden shoal where a build gives way to the first peak, the whale's gold ring in the calm after a peak,
+// and earned gifts are handed over when calm water starts, never right at a ring
+function onBeat(prev, b) { RE('beat', b); const peak = b === 'peakA' || b === 'peakB', rest = b === 'rest' || b === 'rest2';
+  pop((peak ? BIOMEN[RUN.biome] || BEATN[b] : BEATN[b]).toUpperCase(), peak ? '#ffc78a' : '#bfefff');
+  if (prev === 'build' && b === 'peakA') runShoal();
+  if (rest && (prev === 'peakA' || prev === 'peakB')) runWhaleRing();
+  if (rest && RUNMETA && RUNMETA.wantOffer && RUNMETA.wantOffer()) RUN.giftAt = G.t + 1.2; }
+function runShoal() { const a = runYaw(); if (RINGS.length >= NR - 2) dropFarRing(); const i0 = nW, r0 = RINGS.length; if (starterRun(a != null ? a : G.yaw, 0, 30)) { runAdopt(i0, r0); pop('GOLDEN SHOAL AHEAD', '#ffd24a', 1); } }
+function runWhaleRing() { const w = WHL[0], a = runYaw() != null ? runYaw() : G.yaw; whaleSpawn(w, true); w.x = G.x + Math.sin(a + .25) * 150; w.z = G.z + Math.cos(a + .25) * 150; w.h = a + Math.PI * .6; w.ty = clamp(G.y, -22, -10); w.y = w.ty; w.nx = 0;
+  if (RINGS.length >= NR - 1) dropFarRing(); const R = { x: w.x, y: w.y + 5.5, z: w.z, nx: Math.sin(w.h), ny: 0, nz: Math.cos(w.h), rad: 3.4 * MOD.ringRad, m: 2 }, it = { k: 'ring', once: 1, on: 1, settled: 1, R, x: R.x, z: R.z };
+  R.it = it; RINGS.push(R); RUNX.push(it); RUN.wr = R; ringKeep(R, w.y + 5.5); pop('THE WHALE CARRIES A GOLD RING', '#ffd24a', 1); }
+function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== 'play') return; G.st = 'gift'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); curStyle();
+  RUNMETA.offer(() => { RUN.giftN++; if (G.st === 'gift') { G.st = 'play'; G.idle = 0; lockPointer(); curStyle(); } }); }
+// every sim step of a run: beats, the whale ring, gifts, and the sun
+function runLight(dt) { RUN.t += dt; RUN.dist = G.dist; runBeat(dt); RUN.gainT = Math.max(0, RUN.gainT - dt);
+  if (RUN.giftAt && G.t >= RUN.giftAt) { RUN.giftAt = 0; runGift(); if (G.st !== 'play') return; }
+  if (RUN.wr) { const R = RUN.wr, w = WHL[0]; if (!R.gone) { if (!w.on) { if (R.it) { itemOff(R.it); R.it.used = 1; } RUN.wr = null; } else { R.x = w.x; R.z = w.z; R.nx = Math.sin(w.h); R.nz = Math.cos(w.h); ringKeep(R, w.y + 5.5); if (R.it) { R.it.x = R.x; R.it.z = R.z; } } } }
+  if (RUN.grace > 0) { if (RUN.light > 0) RUN.grace = 0; else { RUN.grace -= dt; if (RUN.grace <= 0) return runOver('light'); } }
+  else if (!(RUN.first && !RUN.cashN)) {  // run 1 ever: the sun holds until the first cash-in
+    RUN.light -= lightDrain(RUN.light, RUN.zone, RUN.beat, HAZ && HAZ.lightMul ? HAZ.lightMul() : 1, RUN.first, MOD) * dt; if (NOLL) RUN.light = Math.max(RUN.light, 20);
+    if (RUN.light <= 0) { RUN.light = 0; if (!RUN.second && G.n >= (MOD.windTail || LIGHT.swTail)) lastLight(); else return runOver('light'); } }
+  RUN.light = Math.min(RUN.light, RUN.lightMax); RUN.shown += (RUN.light - RUN.shown) * Math.min(1, dt * 2.5);
+  const dk = RUN.light < LIGHT.duskAt; if (dk && !RUN.dusk) { RUN.dusk = 1; if (!RUN.grace) hint('Dusk: your shoal is the lantern now. Fly it through a ring to lift the sun.', 5); } else if (!dk && RUN.light > LIGHT.duskAt + 3) RUN.dusk = 0; }
+// "Last light!": once per run, when the sun touches the horizon with a shoal of MOD.windTail+ (5, or 3 with the perk), LIGHT.swT seconds to cash in. A ring in reach is
+// guaranteed: the nearest one ahead is flagged, or a new one goes 100-120 m down the road (straight ahead without the road)
+function lastLight() { RUN.second = 1; RUN.grace = LIGHT.swT; RUN.dusk = 1; RE('second'); pop('LAST LIGHT!', '#ffb86a', 1); SFX.pearl(0); hint('Last light! ' + LIGHT.swT + ' seconds: fly your shoal through a ring.', 4, 1);
+  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw); let best = null, bd = 1e9;
+  for (const R of RINGS) { if (R.gone || R.off || R.m === 4) continue; const dx = R.x - G.x, dz = R.z - G.z, d = Math.hypot(dx, dz); if (d < 125 && (dx * fx + dz * fz) / (d || 1) > .3 && d < bd) { bd = d; best = R; } }
+  if (best) { best.last = 1; return; }
+  for (const d of [110, 100, 120, 90, 130]) { let px = G.x + fx * d, pz = G.z + fz * d, py = G.y; if (ROAD && ROAD.ahead) { const P = ROAD.ahead(G.x, G.z, d); if (P) { px = P.x; pz = P.z; if (P.y != null) py = P.y; } }
+    const l = Math.hypot(px - G.x, pz - G.z) || 1, nx = (px - G.x) / l, nz = (pz - G.z) / l, rad = 5 * MOD.ringRad;
+    for (const dy of [0, 3, -3, 6, -6, 9]) { const y = Math.min(py + dy, -11); if (!ringClear(px, y, pz, nx, nz, rad)) continue; if (RINGS.length >= NR - 1) dropFarRing(); const r0 = RINGS.length; RINGS.push({ x: px, y, z: pz, nx, ny: 0, nz, rad, m: 1, last: 1 }); runAdopt(nW, r0); return; } } }
+// the near miss, only when it truly happened: the shoal within 60 m of a ring, or the score within 15% of the best run
+function runMiss() { let bd = 1e9, gold = false; if (G.n > 0) for (const R of RINGS) { if (R.gone || R.off) continue; const d = Math.hypot(R.x - G.x, R.y - G.y, R.z - G.z); if (d < bd) { bd = d; gold = R.m > 1; } }
+  if (bd <= 60) return 'Your shoal of ' + G.n + ' was ' + Math.max(1, Math.round(bd)) + ' m from a ' + (gold ? 'gold ' : '') + 'ring.';
+  const b = PROG.best[RUNI] || 0; return b > 0 && G.score < b && b - G.score <= b * .15 ? 'Within ' + Math.max(1, Math.round((b - G.score) / b * 100)) + '% of your best run.' : ''; }
+// results are banked the moment a run ends (the sun sets, the menu, a restart), so closing the tab on the overlay loses nothing
+function runBank(cause) { if (!RUN.on) return; if (RUNMETA && RUNMETA.onEvent) RUNMETA.onEvent('light0', cause);  // RUNMETA banks objectives here
+  RUN.on = 0; RUN.cause = cause; const prev = PROG.best[RUNI] || 0; PROG.best[RUNI] = Math.max(prev, G.score); PROG.runs = (PROG.runs || 0) + 1; PROG.fd = 1; PROG.runM = Math.max(PROG.runM || 0, Math.round(G.dist)); saveProg();
+  const sd = Math.floor(G.score / 100) + 10 * (RUN.zone - 1), fb = META.fdb ? 0 : FIRST_BONUS; META.fdb = 1; META.sd += sd + fb;
+  const rank = G.score > 0 ? hsAdd(RUNI, hsEntry({ s: G.score, m: Math.round(G.dist), z: RUN.zone })) : 0; metaSave(); metaUI(); DE('score', G.score);
+  const t = RUN.t; beacon('run_end', t < 60 ? '<1m' : t < 180 ? '1-3' : t < 360 ? '3-6' : t < 600 ? '6-10' : '10+');
+  RUN.res = { sd, fb, rank, prev, nb: G.score > prev && G.score > 0 }; RUN.best = PROG.best[RUNI]; RUN.runs = PROG.runs; }
+function runOver(cause) { if (G.st !== 'play') return; const miss = runMiss(); RUN.light = 0; RUN.grace = 0; runBank(cause);
+  G.st = 'runover'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); curStyle(); hint('', 0); SFX.lose();
+  // the sun has set: the shoal drifts up to the whale (the cash-in flyers) while the sea keeps moving behind the overlay
+  if (!WHL[0].on) { whaleSpawn(WHL[0], true); whalesFree(0); } for (let i = 0; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], (Math.random() - .5) * 3, 1.5 + Math.random() * 2, (Math.random() - .5) * 3, 1); } loseKeys(0); G.n = 0;
+  const r = RUN.res || { sd: 0, fb: 0, rank: 0, prev: 0, nb: false }, pk = RUNMETA && RUNMETA.affordablePerk ? RUNMETA.affordablePerk() : null;
+  const html = `<p class=rsub>Zone ${RUN.zone} · ${fmtM(G.dist)} · ${RUN.rings} ring${RUN.rings === 1 ? '' : 's'}</p><div class=sbig>${G.score}${r.nb ? '<span class=nb>NEW BEST</span>' : ''}</div>`
+    + (!r.nb && r.prev > G.score ? `<p class=rbest>${r.prev - G.score} short of your best</p>` : '') + (miss ? `<p class=miss>${miss}</p>` : '')
+    + `<div class=earn><span>+${r.sd} ${IC.sd}</span>${r.fb ? `<span>+${r.fb} ${IC.sd} first-run bonus</span>` : ''}${r.rank ? `<span class=rk2>#${r.rank} on your Tide Run table</span>` : ''}</div>`
+    + (RUNMETA && RUNMETA.endHTML ? RUNMETA.endHTML() : '') + goalHTML();
+  card('The sun has set', html, '', [['Dive again', () => startDive(RUNI, 1)], pk ? ['Buy ' + pk.name + ' and dive (' + pk.cost + ' ◎)', () => { if (RUNMETA && RUNMETA.buy) RUNMETA.buy(pk.id); startDive(RUNI, 1); }] : null, ['Menu', menu]].filter(Boolean));
+  $('#card').classList.add('runc'); const cb = $('#cb'); if (!TOUCH && cb.firstChild) cb.firstChild.insertAdjacentHTML('beforeend', '<kbd class=kb>Space</kbd>'); if (cb.children.length > 1) cb.lastChild.classList.add('sm'); }
+// while the Retry overlay is up: whales, mantas and the drifting shoal keep moving (no gameplay)
+function runoverTick(dt) { G.t += dt; whalesFree(dt); mantasFree(dt); looseTick(dt); }
 const fmt = s => { s = Math.max(0, Math.ceil(s)); return ((s / 60) | 0) + ':' + String(s % 60).padStart(2, '0'); };
 
 // ------------------------------------------------------------------ tutorial hints (event driven, first dive or first time)
 let hintT = 0, tut = 0;
-let hintEnd = 0; function hint(t, d) { const h = $('#hint'); if (!t) { h.style.opacity = 0; hintT = 0; return; } h.textContent = t; h.style.opacity = 1; hintT = d; hintEnd = performance.now() + d * 1000; }
+let hintEnd = 0, hintLast = -1e9; function hint(t, d, force) { const h = $('#hint'); if (!t) { h.style.opacity = 0; hintT = 0; return; }
+  if (D && D.run && G.st === 'play' && !force) { if (performance.now() - hintLast < 6000) return; } hintLast = performance.now(); h.textContent = t; h.style.opacity = 1; hintT = d; hintEnd = performance.now() + d * 1000; }
 function tutStart() { tut = G.di === 0 && !PROG.tutDone ? 1 : 64 | 128 | 256 | 5; if (G.di === 0) { PROG.tutDone = 1; saveProg(); }
   if ((tut & 63) === 1) hint((TOUCH ? (ST.tc === 1 ? 'Use the stick on the left to steer.' : 'Drag anywhere to steer.') : ST.mc ? 'Click, then steer with the mouse or WASD.' : 'Point the mouse where you want to swim, or use WASD.') + (G.starter ? ' Follow the glowing fish into the gold ring ahead!' : ' Swim into the glowing fish.'), 7);
   else if (G.di === 1) { hint('First pearl at ' + D.T[0] + '. ' + (ST.ft ? 'Tap' : 'Hold') + ' HOVER (' + (TOUCH ? 'button' : 'Space') + ') for tight turns.', 6); $('#bflare').classList.add('pulse'); setTimeout(() => $('#bflare').classList.remove('pulse'), 8000); }
@@ -671,13 +859,13 @@ function tutEvent(e) { if (D.free) return;
 // ------------------------------------------------------------------ input
 let flareTog = false, joyId = -1, jx0 = 0, jy0 = 0, glId = -1, gx0 = 0, gy0 = 0, mouseDown = false, flareTouch = false, joyX = 0, joyY = 0;
 addEventListener('keydown', e => { auInit(); K[e.code] = 1;
-  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && !$('#card').classList.contains('hide')) { const b = $('#cb button'); if (b) { e.preventDefault(); b.click(); return; } }
+  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && !$('#card').classList.contains('hide')) { const b = $('#cb button'); if (b) { e.preventDefault(); if (!CARD.up || performance.now() - CARD.t < 800) return; b.click(); return; } }
   if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) { if (e.target && e.target.closest && e.target.closest('select,input')) return; if (G.st === 'pause' && !$('#sets').classList.contains('hide')) { togglePause(); togglePause(); return; } togglePause(); }
-  if (e.code === 'KeyR' && G.st === 'play' && !e.repeat) startDive(G.di);
+  if (e.code === 'KeyR' && !e.repeat) { if (G.st === 'play') startDive(G.di, D.run ? 1 : 0); else if (G.st === 'runover' && performance.now() - CARD.t > 800) { scr(null); startDive(G.di, 1); } }
   if (e.code === 'Space') e.preventDefault();
   if (!ST.free && G.st === 'play' && !e.repeat) { const n = { KeyA: [2.5, 0], ArrowLeft: [2.5, 0], KeyD: [-2.5, 0], ArrowRight: [-2.5, 0], KeyW: [0, 2.5], ArrowUp: [0, 2.5], KeyS: [0, -2.5], ArrowDown: [0, -2.5] }[e.code]; if (n) { G.tw = clamp(G.tw + n[0], -G.Wn + 4, G.Wn - 4); G.ty = clamp(G.ty + n[1] * (ST.inv ? -1 : 1), G.fln + 1.8, -9); } }
   if (ST.ft && G.st === 'play' && !e.repeat && (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight')) flareTog = !flareTog; });
-addEventListener('keyup', e => { K[e.code] = 0; });
+addEventListener('keyup', e => { K[e.code] = 0; CARD.up = 1; });
 let gJ = 0, lJ = 0, cJ = 0, PHOTO = null; if (Q.has('debug')) addEventListener('keydown', e => {
   if (e.code === 'KeyY' && e.ctrlKey && e.shiftKey && G.st === 'play') { e.preventDefault(); let n = 0; KEYS.forEach((K2, k) => { if (K2.taken || G.n >= MAXT) return; const t = G.n * 3; TF[t] = G.x; TF[t + 1] = G.y; TF[t + 2] = G.z; TT[G.n] = k + 1; TJ[G.n] = G.t; G.n++; K2.taken = 1; n++; }); pop(n ? 'DEBUG: ' + n + ' KEY FISH ADDED' : 'DEBUG: NO KEYS LEFT', '#8ff', 1); return; }
   if (e.code === 'KeyU' && e.ctrlKey && e.shiftKey && G.st === 'play') { e.preventDefault(); let best = null, bd = 1e9;
@@ -727,10 +915,10 @@ bf.addEventListener('pointerdown', e => { if (ST.ft) { flareTog = !flareTog; bf.
 const fUp = () => { if (ST.ft) return; flareTouch = false; bf.classList.remove('on'); }; bf.addEventListener('pointerup', fUp); bf.addEventListener('pointerleave', fUp); bf.addEventListener('pointercancel', fUp);
 
 // ------------------------------------------------------------------ UI flow
-const scr = id => { for (const s of ['#menu', '#levels', '#how', '#sets', '#card', '#load', '#best', '#achs']) $(s).classList.toggle('hide', s !== id); $('#hud').classList.toggle('dim', !!id); $('#sdb').classList.toggle('hide', id !== '#menu'); if (typeof CV === 'object' && CV) CV.vis = id === '#menu'; const f = id && $(id + ' .back,' + id + ' #mplay'); if (f && !TOUCH) f.focus({ preventScroll: true }); };
+const scr = id => { for (const s of ['#menu', '#levels', '#how', '#sets', '#card', '#load', '#best', '#achs', '#shrine']) $(s).classList.toggle('hide', s !== id); $('#hud').classList.toggle('dim', !!id); $('#sdb').classList.toggle('hide', id !== '#menu'); if (typeof CV === 'object' && CV) CV.vis = id === '#menu'; const f = id && $(id + ' .back,' + id + ' #mplay'); if (f && !TOUCH) f.focus({ preventScroll: true }); };
 function hudShow(v) { $('#hud').classList.toggle('hide', !v); }
-let cdT = 0;
-function card(title, html, stars, btns, auto) { clearInterval(cdT);
+let cdT = 0; const CARD = { t: 0, up: 1 };  // when the card opened, and whether every key held then has been released
+function card(title, html, stars, btns, auto) { clearInterval(cdT); CARD.t = performance.now(); CARD.up = !Object.keys(K).some(k => K[k]); $('#card').classList.remove('runc');
   scr('#card'); $('#ct').textContent = title; $('#cs').innerHTML = glyph(html); $('#cst').innerHTML = stars ? pearlRow([...stars].filter(c => c === '◆').length, 3, 'big') : '';
   const cb = $('#cb'); cb.innerHTML = ''; for (const [l, f] of btns) { const b = document.createElement('button'); b.textContent = l; if (!cb.firstChild) b.className = 'gold'; b.onclick = () => { clearInterval(cdT); SFX.click(); auInit(); scr(null); f(); }; cb.appendChild(b); }
   const b0 = cb.firstChild; if (b0 && !TOUCH) b0.focus({ preventScroll: true });
@@ -739,20 +927,24 @@ function card(title, html, stars, btns, auto) { clearInterval(cdT);
     cn.className = 'cnl'; cn.textContent = 'Stay on this screen'; cn.onclick = () => { clearInterval(cdT); SFX.click(); b0.textContent = lab; cn.remove(); }; cb.appendChild(cn);
     cdT = setInterval(() => { if (G.st !== 'end' || $('#card').classList.contains('hide')) { clearInterval(cdT); return; } if (document.hidden) return; if (--n <= 0) { clearInterval(cdT); b0.click(); } else upd(); }, 1000); }
 }
-function menu() { endlessSubmit(); G.st = 'menu'; metaUI(); hudShow(false); scr('#menu'); const nd = nextDive(); $('#mplays').textContent = (nd > 0 ? 'Continue · ' : 'Dive 1 · ') + DIVES[nd].n; $('#mlevs').textContent = PROG.pearls.slice(0, 3).reduce((a, b) => a + b, 0) + ' / 9 pearls'; if (typeof carShow === 'function') carShow(); }
+function menu() { if (D && D.run && RUN.on) runBank('menu'); endlessSubmit(); G.st = 'menu'; metaUI(); hudShow(false); scr('#menu'); $('#mplays').textContent = 'Tide Run' + (PROG.best[RUNI] ? ' · best ' + PROG.best[RUNI] : ''); $('#mlevs').textContent = PROG.pearls.slice(0, 3).reduce((a, b) => a + b, 0) + ' / 9 pearls';
+  { const o = $('#mobj'); if (o) o.innerHTML = PROG.runs && RUNMETA && RUNMETA.objHTML ? RUNMETA.objHTML() : ''; }  // the run objectives, once you have run once
+  if (typeof carShow === 'function') carShow(); }
+// the Tide Shrine (runmeta.js): permanent run perks bought with Sand Dollars
+function shrineOpen() { if (!RUNMETA || !RUNMETA.shrineHTML) return; scr('#shrine'); $('#shrine .back').onclick = () => { SFX.click(); menu(); }; const el = $('#shrb'); el.innerHTML = RUNMETA.shrineHTML(); if (RUNMETA.shrineBind) RUNMETA.shrineBind(el); }
 function levels() {
   scr('#levels'); const el = $('#lvl'); el.innerHTML = ''; { const s = SWIM[META.sel], lb = $('#lsw'); lb.firstChild.innerHTML = 'Swimming as <b>' + s.n + ' · ' + (META.inkSel && META.ink ? 'Boiling Ink' : SKINS[META.sel][META.skin[META.sel] || 0]) + '</b> · change on the main menu'; lb.onclick = () => { SFX.click(); menu(); }; }
-  DIVES.forEach((l, i) => { const b = document.createElement('button'), lock = i + 1 > PROG.unlocked; b.className = 'dv' + (lock ? ' lk' : '') + (l.free ? ' fr' : '') + (i === nextDive() ? ' nx' : '');
+  DIVES.forEach((l, i) => { if (l.run) return; const b = document.createElement('button'), lock = i + 1 > PROG.unlocked; b.className = 'dv' + (lock ? ' lk' : '') + (l.free ? ' fr' : '') + (i === nextDive() ? ' nx' : '');
     b.innerHTML = l.free ? `<div class=dvn><i>${IC.wave}</i><b>${l.n}</b></div><span class=tg>${l.tag}</span><div class=sea>Today's sea<b>${SEA_NAME}</b>${SEA_DATE} · a new sea every day</div>`
       : `<div class=dvn><i>${i + 1}</i><b>${l.n}</b></div><span class=tg>${l.tag}</span>${i === nextDive() ? '<span class=nxt>PLAY CONTINUES HERE</span>' : ''}${pearlRow(PROG.pearls[i])}${lock ? `<span class=lkm>${IC.lock} Earn a pearl in dive ${i} first</span>` : `<div class=ln><span>Best</span><b>${PROG.best[i]}</b></div><div class=ln><span>Rings</span><b>${PROG.rtot[i] ? (PROG.rings[i] || 0) + ' / ' + PROG.rtot[i] : '–'}</b></div><div class=ln><span>Secrets</span><b>${PROG.secrets[i] || 0} / ${l.locks.length}</b></div>`}${diveDone(i) ? `<span class=cpb>${IC.star} COMPLETE</span>` : ''}`; if (!l.free && diveDone(i)) b.classList.add('cpl');
     b.onclick = () => { SFX.click(); auInit(); if (lock) { b.animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], 240); return; } scr(null); startDive(i); }; el.appendChild(b); });
 }
 function togglePause() {
-  if (G.st === 'play') { G.st = 'pause'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); curStyle(); card('Paused', `<p>${D.free ? D.n + ' · ' + SEA_NAME + '' : D.n + ' · ' + G.score + ' points · ' + fmt(DIVE_T - G.t) + ' left'}</p>` + goalHTML(), '', [['Resume', () => { G.st = 'play'; lockPointer(); curStyle(); }], ['Settings', () => { scr('#sets'); }], ['Restart dive', () => startDive(G.di)], ['Main menu', menu]]); }
+  if (G.st === 'play') { G.st = 'pause'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); curStyle(); card('Paused', `<p>${D.run ? 'Tide Run · ' + G.score + ' points · zone ' + RUN.zone + ' · ' + fmt(RUN.light) + ' of light' : D.free ? D.n + ' · ' + SEA_NAME + '' : D.n + ' · ' + G.score + ' points · ' + fmt(DIVE_T - G.t) + ' left'}</p>` + (D.run && RUNMETA && RUNMETA.objHTML ? RUNMETA.objHTML() : '') + goalHTML(), '', [['Resume', () => { G.st = 'play'; lockPointer(); curStyle(); }], ['Settings', () => { scr('#sets'); }], [D.run ? 'Restart run' : 'Restart dive', () => startDive(G.di, 1)], ['Main menu', menu]]); }
   else if (G.st === 'pause') { scr(null); G.st = 'play'; lockPointer(); curStyle(); }
 }
 $('#bp').onclick = () => { SFX.click(); togglePause(); };
-$('#mplay').onclick = () => { SFX.click(); auInit(); scr(null); startDive(nextDive()); };
+$('#mplay').onclick = () => { SFX.click(); auInit(); scr(null); startDive(RUNI); };  // PLAY is Tide Run; the dives live under DIVES
 $('#mlev').onclick = () => { SFX.click(); auInit(); levels(); };
 $('#mfree').onclick = () => { SFX.click(); auInit(); scr(null); startDive(DIVES.findIndex(d => d.free)); };
 $('#msea').textContent = SEA_NAME.replace(/^The /, '');
@@ -777,7 +969,7 @@ smu.oninput = ssf.oninput = sse.oninput = () => { save(); pvU(); }; sin.onchange
 // ------------------------------------------------------------------ simulation
 
 function cut(k, why) { // fish k..n-1 scatter; lost keys swim back home
-  if (k >= G.n) return; if (shellBlock()) return; onCut(); if (keyIn(0) >= k || keyIn(1) >= k || keyIn(2) >= k) pop('KEY LOST: it swam home', '#ffb0b0');
+  if (k >= G.n) return; if (shellBlock()) return; if (D.run && MOD.cutHalf) k += (G.n - k) >> 1; onCut(); RE('cut', G.n - k); if (keyIn(0) >= k || keyIn(1) >= k || keyIn(2) >= k) pop('KEY LOST: it swam home', '#ffb0b0');
   loseKeys(k); const v = G.v, fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
   for (let i = k; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], fx * v * .35 + (Math.random() - .5) * 6, (Math.random() - .3) * 3, fz * v * .35 + (Math.random() - .5) * 6, 0); }
   const lost = G.n - k; G.n = k; G.cuts++; G.cutEv++; G.cutCd = .8; if (G.streak) setTimeout(() => pop('streak lost', '#ff9ce8'), 350); G.streak = 0; SFX.cut(); G.hurtT = .45; pop('✂ TAIL CUT  −' + lost + (G.streak ? '' : ''), '#ff9ce8', 1); tutEvent('cut');
@@ -786,15 +978,19 @@ function cashIn(m) {
   const n = G.n; if (n === 0) { SFX.empty(); return; }
   loseKeys(0);
   const dash = SWI === 2 && G.dashWin, dm = dash ? 1.5 : 1;  // Sailfin: a ring passed during a Dash pays x1.5 (x3 on gold)
-  const sm = 1 + .5 * Math.min(G.streak, 4), val = Math.round(n * (n + 1) / 2 * m * dm * sm); G.score += val; G.streak++; G.cash++; G.biggest = Math.max(G.biggest, n);
+  const sm = 1 + .5 * Math.min(G.streak, stkCap()), val = Math.round(n * (n + 1) / 2 * m * dm * sm * zm()); G.score += val; G.streak++; G.cash++; G.biggest = Math.max(G.biggest, n);  // zm: Tide Run zone multiplier (1 elsewhere)
   for (let i = 0; i < n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], (Math.random() - .5) * 4, 2 + Math.random() * 3, (Math.random() - .5) * 4, 1); }
-  G.n = 0; SFX.cash(n, m); pop('+' + val + (m * dm > 1 ? '  ×' + m * dm : '') + (dash ? ' DASH' : '') + (sm > 1 ? '  streak ×' + sm : ''), m > 1 ? '#ffd24a' : '#fff1b8'); onCash(n, val, m, dash); tutEvent(G.streak >= 2 ? 'streak' : 'cash');
+  G.n = 0; SFX.cash(n, m); if (D.run) pop('+' + val + (m > 1 ? '  ×' + m : dash ? '  DASH' : sm > 1 ? '  streak' : ''), m > 1 ? '#ffd24a' : '#fff1b8');  // runs: the total, multipliers folded in, at most one tag
+  else pop('+' + val + (m * dm > 1 ? '  ×' + m * dm : '') + (dash ? ' DASH' : '') + (sm > 1 ? '  streak ×' + sm : ''), m > 1 ? '#ffd24a' : '#fff1b8'); onCash(n, val, m, dash); tutEvent(G.streak >= 2 ? 'streak' : 'cash');
+  if (D.run && RUN.on) { RUN.cashN++; RUN.rings++; const g = lightGain(n, m, MOD, RUN.beat === 'rest' || RUN.beat === 'rest2'); RUN.light = Math.min(RUN.lightMax, RUN.light + g); RUN.gain = g; RUN.gainT = 1.8; RUN.grace = 0;  // the sun lifts along its arc
+    RE('cash', n); if (m >= 2) RE('cashGold', n); if (RUN.first && RUN.cashN === 1) hint('Rings lift the sun. Keep it up to keep swimming.', 5, 1);
+    return; }
   const T = D.T; let p = 0; for (let i = 0; i < 3; i++) if (G.score >= T[i]) p = i + 1; if (p > G.pearls) { for (let i = G.pearls; i < p; i++) SFX.pearl(i); G.pearls = p; pop('◆ pearl ' + p, '#ffe680', 1); } checkComplete();
 }
-function endlessUpdate() { const k = Math.floor(G.x / CELL) + ',' + Math.floor(G.z / CELL); if (k === cellKey) return; const g = buildGMAP(G.di, G.x, G.z); A.content(g); freeJellies(G.x, G.z); }
+function endlessUpdate() { const k = Math.floor(G.x / CELL) + ',' + Math.floor(G.z / CELL); if (k === cellKey) return; const g = buildGMAP(G.di, G.x, G.z); A.content(g); freeJellies(G.x, G.z); if (D.run) runCells(); }
 function step(dt) {
   if (D.free && G.st === 'play') endlessUpdate();
-  G.violet = D.free || keyIn(1) >= 0; G.cyan = keyIn(0) >= 0;
+  G.violet = (D.free && !D.run) || keyIn(1) >= 0; G.cyan = keyIn(0) >= 0;  // jellies sting in Tide Run
   G.t += dt; G.hurtT = Math.max(0, G.hurtT - dt); G.stun = Math.max(0, G.stun - dt);
   // input
   let tx = joyX + (K.KeyD || K.ArrowRight ? 1 : 0) - (K.KeyA || K.ArrowLeft ? 1 : 0), ty = joyY * (ST.inv ? -1 : 1) + (K.KeyW || K.ArrowUp ? 1 : 0) - (K.KeyS || K.ArrowDown ? 1 : 0);
@@ -808,7 +1004,7 @@ function step(dt) {
   if (AUTO) { const r = autopilot(); tx = r[0]; ty = r[1]; G.aimY = G.yaw; G.aimP = pitchNow; }
   // idle assist: after 2 s with no input at all, curve gently toward the nearest free fish (or, with a long tail, the next ring) and away from the
   // edge, reusing the autopilot's targeting at low strength. G.idle is zeroed by any key, stick, drag or mouse aim, so input overrides it at once
-  else if (G.idle > 2 && !cur && !mouseDown && glId < 0 && joyId < 0 && !D.free) { const a = Math.min(1, (G.idle - 2) / 1.5) * .55, r = autopilot(12); tx += (r[0] - tx) * a; ty += (r[1] - ty) * a; G.assist = a; }
+  else if (G.idle > 2 && !cur && !mouseDown && glId < 0 && joyId < 0 && (!D.free || D.run)) { const a = Math.min(1, (G.idle - 2) / 1.5) * .55, r = autopilot(12); tx += (r[0] - tx) * a; ty += (r[1] - ty) * a; G.assist = a; }
   else G.assist = 0;
   { // hands-off only: with no steering input for a moment (no keys, stick, drag or mouse aim) and a level aim, lift gently over rising
     // terrain and rock ahead, so a swimmer left alone never presses into a wall. Any input fades it out quickly; it never fights the player.
@@ -818,7 +1014,7 @@ function step(dt) {
       for (const d of [4, 8, 13]) { const x = G.x + fx * d, z = G.z + fz * d, c = Math.min(sdf(x, G.y, z), G.y - topY(x, z) - 1); need = Math.max(need, clamp((4.5 - c) / 3.5, 0, 1)); } }
     G.lift = (G.lift || 0) + (need - (G.lift || 0)) * (1 - Math.exp(-dt * (handsOff ? 3 : 7))); if (G.lift > .02) ty = Math.max(ty, G.lift); }
   tx = clamp(tx, -1, 1); ty = clamp(ty, -1, 1);
-  let flr = flare; if (SWI === 2) { if (flare && !G.dashHeld && G.dashCd <= 0) { G.dashT = .5; G.dashCd = 5; SFX.flare(); } G.dashHeld = flare; flr = false; if (ST.ft) flareTog = false; }  // the Sailfin's button is DASH
+  let flr = flare; if (SWI === 2) { if (flare && !G.dashHeld && G.dashCd <= 0) { G.dashT = .5; G.dashCd = 5 * cdm(); SFX.flare(); } G.dashHeld = flare; flr = false; if (ST.ft) flareTog = false; }  // the Sailfin's button is DASH
   if (flr && !G.flare) SFX.flare(); G.flare = flr ? 1 : 0;
   // speed and turning (greed widens your lines); the Shellback hovers to a near-stop and turns on the spot
   const hS = SWI === 1 ? .3 : .55, hR = SWI === 1 ? .2 : .35;
@@ -828,6 +1024,7 @@ function step(dt) {
   G.climb += (ty - G.climb) * (1 - Math.exp(-dt * 8)); G.vy = G.climb * Math.max(7.5, G.v * .75);
   const px = G.x, py = G.y, pz = G.z;
   G.x += Math.sin(G.yaw) * G.v * dt; G.z += Math.cos(G.yaw) * G.v * dt; G.y += G.vy * dt;
+  if (D.run && HAZ && HAZ.push) { const pv = HAZ.push(); if (pv) { G.x += pv[0] * dt; G.y += pv[1] * dt; G.z += pv[2] * dt; } }  // currents and geysers
   // the edge of the world: a soft current turns you back
   const rw = Math.hypot(G.x, G.z); if (rw > WR) { G.x *= WR / rw; G.z *= WR / rw; const inw = Math.atan2(-G.x, -G.z); G.yaw += wrapA(inw - G.yaw) * Math.min(1, dt * 1.5); G.aimY = G.yaw; if (!G.edgeT) { G.edgeT = 1; hint('A strong current turns you back: this is the edge of the dive.', 3); } } else if (rw < WR - 30) G.edgeT = 0;
   // locked grotto mouths
@@ -846,7 +1043,7 @@ function step(dt) {
       if (!gt.toldT || G.t - gt.toldT > 4) { gt.toldT = G.t; tone(160, 90, .3, .3, 'triangle'); hint(gt.lock === 2 ? 'A sealed stone door. Carry a GOLD key fish in your tail and fly into it.' : 'A dark veil. Carry a CYAN key fish to lift it.', 4); } } }
   { const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw); for (const R of RINGS) { if (R.gone || R.off || (R.grotto && !R.grotto.open)) continue; const den = fx * R.nx + fz * R.nz; if (Math.abs(den) < .35) continue; const t = ((R.x - G.x) * R.nx + (R.z - G.z) * R.nz) / den; if (t < 0 || t > 22) continue;
       const tt = t / Math.max(G.v, 1), ox = G.x + fx * t - R.x, oy = G.y + G.vy * tt - R.y, oz = G.z + fz * t - R.z, off = Math.hypot(ox, oy, oz); if (off > R.rad * 2.2 || off < .3) continue;
-      const k = Math.min(1, dt * 1.6) * (1 - t / 26); G.x -= ox * k; G.y -= oy * k; G.z -= oz * k; break; } }
+      const k = Math.min(1, Math.min(1, dt * 1.6) * (1 - t / 26) * (D.run ? MOD.ringMag : 1)); G.x -= ox * k; G.y -= oy * k; G.z -= oz * k; break; } }
   const fl = gy(G.x, G.z);
   const d0 = sdf(G.x, G.y, G.z); if (d0 < 1.5) { const e = .8, gx = sdf(G.x + e, G.y, G.z) - sdf(G.x - e, G.y, G.z), gy = sdf(G.x, G.y + e, G.z) - sdf(G.x, G.y - e, G.z), gz = sdf(G.x, G.y, G.z + e) - sdf(G.x, G.y, G.z - e), gl = Math.hypot(gx, gy, gz) || 1;
     const pu = (1.5 - d0) * (d0 < 0 ? 1 : Math.min(1, dt * 14)); G.x += gx / gl * pu; G.y += gy / gl * pu; G.z += gz / gl * pu; }
@@ -855,6 +1052,7 @@ function step(dt) {
   else if (G.y < fl + 1.6 && d0 < -2.5) G.y += Math.min(fl + 1.6 - G.y, 20 * dt); if (G.y > -8) G.y = -8; if (G.y < -60) G.y = -60;
   G.warn = 0; { const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw); for (let i = 1; i <= 4; i++) { const t = i * .3, x2 = G.x + fx * G.v * t, y2 = G.y + G.vy * t, z2 = G.z + fz * G.v * t; if (hardDist(x2, y2, z2) < 1.2) { G.warn = t; G.wx = x2; G.wy = y2; G.wz = z2; break; } } }
   if (G.warn && !G.warnS) { G.warnS = 1; tone(1200, 900, .12, .06, 'square'); tutEvent('warn'); } else if (!G.warn) G.warnS = 0;
+  if (D.run && RUN.on) { if (HAZ && HAZ.step) HAZ.step(dt); runStream(dt); }
   after(dt, px, py, pz);
 }
 function after(dt, px, py, pz) {
@@ -888,7 +1086,8 @@ function after(dt, px, py, pz) {
   // head against hard things: the whole tail is cut and you bounce
   let hd = hardDist(G.x, G.y, G.z); const hdI = HDI; G.grazeCd = Math.max(0, G.grazeCd - dt);
   { const sl = Math.hypot(G.x - px, G.y - py, G.z - pz); if (sl > 1.2) { const ns = Math.min(10, Math.ceil(sl / 1.2)); for (let q = 1; q < ns; q++) { const u = q / ns; hd = Math.min(hd, hardDist(px + (G.x - px) * u, py + (G.y - py) * u, pz + (G.z - pz) * u)); } } }  // swept: fast swimmers can't tunnel through gates
-  if (hd < 2.2 && hd >= .7) { if (hd < G.graze) G.gzId = hdI; G.graze = Math.min(G.graze, hd); } else if (hd >= 2.2 && G.graze < 2.2) { if (G.grazeCd <= 0 && G.cutCd <= 0 && G.n < MAXT && G.v >= 10 && G.t - (GZ.has(G.gzId) ? GZ.get(G.gzId) : -99) > 10) { GZ.set(G.gzId, G.t); const t = G.n * 3; TF[t] = G.x; TF[t + 1] = G.y; TF[t + 2] = G.z; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.grazes++; SFX.join(G.n); pop('GRAZE +1', '#9ff', 1); tone(1400, 1800, .08, .06, 'sine'); G.grazeCd = 1; tutEvent('graze'); onGraze(); } G.graze = 99; }
+  if (hd < 2.2 && hd >= .7) { if (hd < G.graze) G.gzId = hdI; G.graze = Math.min(G.graze, hd); } else if (hd >= 2.2 && G.graze < 2.2) { if (G.grazeCd <= 0 && G.cutCd <= 0 && G.n < MAXT && G.v >= 10 && G.t - (GZ.has(G.gzId) ? GZ.get(G.gzId) : -99) > 10) { GZ.set(G.gzId, G.t); const t = G.n * 3; TF[t] = G.x; TF[t + 1] = G.y; TF[t + 2] = G.z; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.grazes++; SFX.join(G.n); pop('GRAZE +1', '#9ff', 1); tone(1400, 1800, .08, .06, 'sine'); G.grazeCd = 1; tutEvent('graze'); onGraze();
+      if (D.run && RUN.on) { for (let q = 0; q < MOD.graze2 && G.n < MAXT; q++) { const t2 = G.n * 3; TF[t2] = G.x; TF[t2 + 1] = G.y; TF[t2 + 2] = G.z; TT[G.n] = 0; TJ[G.n] = G.t; G.n++; } RUN.light = Math.min(RUN.lightMax, RUN.light + LIGHT.graze); RE('graze'); } } G.graze = 99; }
   if (G.stun <= 0 && hd < .7) { G.graze = 99; const lost = G.n; if (lost) cut(0); else { G.streak = 0; } SFX.ram(); G.stun = .7; G.hurtT = .6; if (ST.free) { G.yaw += Math.PI * .5 * (Math.random() < .5 ? -1 : 1) * .5; G.x = px; G.y = py; G.z = pz; } else { G.wv = (G.wv > 0 ? -1 : 1) * 5; } }
   // the tail swims along your trail
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
@@ -901,34 +1100,43 @@ function after(dt, px, py, pz) {
     { const a = G.t - TJ[i]; if (a >= 0 && a < 1.4) continue; }  // a fish that just joined is still swimming to its place in the tail
     if (hardDist(x, y, z) < .35) { cut(i); break; }
     if (i >= 8 && Math.abs(x - G.x) < 1.1 && Math.abs(z - G.z) < 1.1 && Math.hypot(x - G.x, y - G.y, z - G.z) < .95) { cut(i); break; } }
-  // gather wild fish
+  // gather wild fish (a gift can widen the catch radius in runs)
+  const cr = 3.3 * (D.run ? MOD.catchR : 1);
   for (let i = 0; i < nW; i++) { if (WS[i] > 0) { WS[i] -= dt; if (WS[i] <= 0) { const o = i * 4; if (G.bonusOn || Math.hypot(WF[o] - G.x, WF[o + 2] - G.z) < 30) WS[i] = 1; } continue; }  // no respawns once every ring is used
-    const o = i * 4, dx = WF[o] - G.x, dy = WF[o + 1] - G.y, dz = WF[o + 2] - G.z; if (Math.abs(dx) > 3.4 || Math.abs(dz) > 3.4) continue;
-    if (dx * dx + dz * dz + dy * dy * .5 < 3.3 * 3.3 && G.n < MAXT) { const t = G.n * 3; TF[t] = WF[o]; TF[t + 1] = WF[o + 1]; TF[t + 2] = WF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.biggest = Math.max(G.biggest, G.n); WS[i] = 32; SFX.join(G.n); onFish(); tutEvent('join'); } }
-  // loose fish: re-catchable for 2.5 s; flyers swim up to the whale
-  for (let i = nL - 1; i >= 0; i--) { const o = i * 8; LF[o + 6] += dt;
-    if (LF[o + 7] === 0) { const dr = Math.exp(-dt * 1.6); LF[o + 3] *= dr; LF[o + 4] *= dr; LF[o + 5] *= dr; LF[o] += LF[o + 3] * dt; LF[o + 1] += LF[o + 4] * dt; LF[o + 2] += LF[o + 5] * dt;
-      if (LF[o + 6] > 2.5) { killLoose(i); continue; }
-      const dx = LF[o] - G.x, dy = LF[o + 1] - G.y, dz = LF[o + 2] - G.z; if (dx * dx + dy * dy + dz * dz < 2.8 * 2.8 && G.n < MAXT) { const t = G.n * 3; TF[t] = LF[o]; TF[t + 1] = LF[o + 1]; TF[t + 2] = LF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; SFX.join(G.n); killLoose(i); } }
-    else { const dx = G.whx - LF[o], dy = G.why - LF[o + 1], dz = G.whz - LF[o + 2], l = Math.hypot(dx, dy, dz) + 1e-3, s = Math.min(30, 6 + LF[o + 6] * 10);
-      LF[o + 3] += (dx / l * s - LF[o + 3]) * Math.min(1, dt * 2); LF[o + 4] += (dy / l * s - LF[o + 4]) * Math.min(1, dt * 2); LF[o + 5] += (dz / l * s - LF[o + 5]) * Math.min(1, dt * 2);
-      LF[o] += LF[o + 3] * dt; LF[o + 1] += LF[o + 4] * dt; LF[o + 2] += LF[o + 5] * dt; if (l < 3 || LF[o + 6] > 9) killLoose(i); } }
+    const o = i * 4, dx = WF[o] - G.x, dy = WF[o + 1] - G.y, dz = WF[o + 2] - G.z; if (Math.abs(dx) > cr + .1 || Math.abs(dz) > cr + .1) continue; if (D.run && HAZ && HAZ.hidesFish && HAZ.hidesFish(WF[o], WF[o + 1], WF[o + 2])) continue;
+    if (dx * dx + dz * dz + dy * dy * .5 < cr * cr && G.n < MAXT) { const t = G.n * 3; TF[t] = WF[o]; TF[t + 1] = WF[o + 1]; TF[t + 2] = WF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.biggest = Math.max(G.biggest, G.n); WS[i] = 32; SFX.join(G.n); onFish(); RE('fish'); tutEvent('join'); } }
+  looseTick(dt);
   // rings: crossing the ring plane inside its radius cashes in
   for (let r = 0; r < RINGS.length; r++) { const R = RINGS[r]; if (R.gone || R.off) continue; const s0 = (px - R.x) * R.nx + (pz - R.z) * R.nz, s1 = (G.x - R.x) * R.nx + (G.z - R.z) * R.nz;
     if ((s0 < 0) !== (s1 < 0)) { const u = s0 / (s0 - s1), ix = px + (G.x - px) * u - R.x, iy = py + (G.y - py) * u - R.y, iz = pz + (G.z - pz) * u - R.z; if (Math.hypot(ix, iy, iz) < R.rad + .3) { R.used = G.t + 4; if (G.n > 0) { R.gone = G.t; ringFilled(); if (R.cave) DE('cavering'); } cashIn(R.m); }; } }
+  if (D.run && RUN.on && G.st === 'play') runLight(dt);
   // sunset
   if (D.free) return;
   if (!G.warned && DIVE_T - G.t < 30) { G.warned = 1; SFX.warn(); hint('The sun is setting: 30 seconds. Cash in!', 3); }
   if (G.t >= DIVE_T) finish();
 }
+// loose fish: re-catchable for 2.5 s (a gift can stretch it), only while playing; flyers swim up to the whale (also behind the Retry overlay)
+function looseTick(dt) { const lw = 2.5 * lwin(), cat = G.st === 'play';
+  for (let i = nL - 1; i >= 0; i--) { const o = i * 8; LF[o + 6] += dt;
+    if (LF[o + 7] === 0) { const dr = Math.exp(-dt * 1.6); LF[o + 3] *= dr; LF[o + 4] *= dr; LF[o + 5] *= dr; LF[o] += LF[o + 3] * dt; LF[o + 1] += LF[o + 4] * dt; LF[o + 2] += LF[o + 5] * dt;
+      if (LF[o + 6] > lw) { killLoose(i); continue; }
+      const dx = LF[o] - G.x, dy = LF[o + 1] - G.y, dz = LF[o + 2] - G.z; if (dx * dx + dy * dy + dz * dz < 2.8 * 2.8 && G.n < MAXT && cat) { const t = G.n * 3; TF[t] = LF[o]; TF[t + 1] = LF[o + 1]; TF[t + 2] = LF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; SFX.join(G.n); killLoose(i); } }
+    else { const dx = G.whx - LF[o], dy = G.why - LF[o + 1], dz = G.whz - LF[o + 2], l = Math.hypot(dx, dy, dz) + 1e-3, s = Math.min(30, 6 + LF[o + 6] * 10);
+      LF[o + 3] += (dx / l * s - LF[o + 3]) * Math.min(1, dt * 2); LF[o + 4] += (dy / l * s - LF[o + 4]) * Math.min(1, dt * 2); LF[o + 5] += (dz / l * s - LF[o + 5]) * Math.min(1, dt * 2);
+      LF[o] += LF[o + 3] * dt; LF[o + 1] += LF[o + 4] * dt; LF[o + 2] += LF[o + 5] * dt; if (l < 3 || LF[o + 6] > 9) killLoose(i); } }
+}
 // test autopilot: follow the centre line, drift toward fish ahead
 function autopilot(ringN) {  // ?auto: follows fish strings, hops to the next string ahead, and takes a long tail through a ring
   let tx = G.x + Math.sin(G.yaw) * 20, ty = gy(G.x, G.z) + 10, tz = G.z + Math.cos(G.yaw) * 20, best = 1e9; if (Math.hypot(G.x, G.z) > WR - 40) { tx = 0; tz = 0; }
-  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), R = G.n >= (ringN || +Q.get('autoring') || 16) && !D.free ? nextRing() : null;  // ?autoring=N: tail length the autopilot cashes in at
+  const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), R = (G.n >= (ringN || +Q.get('autoring') || 16) || (D.run && (RUN.light < 25 || RUN.grace > 0) && G.n >= 3)) && (!D.free || D.run) ? nextRing() : null;  // ?autoring=N: tail length the autopilot cashes in at
   if (R && Math.hypot(R.x - G.x, R.z - G.z) < 140) { tx = R.x; ty = R.y; tz = R.z; }
   else { for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, f = dx * fx + dz * fz; if (f < 3 || f > 22) continue; const d = dx * dx + dz * dz; if (d < best) { best = d; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
-    if (best > 1e8) for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / Math.max(d, 1); if (d > 110 || f < .35) continue; const sc = d * (1.6 - f); if (sc < best) { best = sc; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } } }
-  let dy = Math.atan2(tx - G.x, tz - G.z) - G.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; return [clamp(-dy * 3, -1, 1), clamp((ty - G.y) * .4, -1, 1)];
+    if (best > 1e8) for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / Math.max(d, 1); if (d > 110 || f < .35) continue; const sc = d * (1.6 - f); if (sc < best) { best = sc; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
+    if (best > 1e8 && D.run && ROAD && ROAD.ahead) { const P2 = ROAD.ahead(G.x, G.z, 60); if (P2) { tx = P2.x; tz = P2.z; ty = P2.y != null ? P2.y : Math.min(-10, gy(tx, tz) + 10); } } }  // nothing to catch: follow the tide road
+  let dy = Math.atan2(tx - G.x, tz - G.z) - G.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; let ax = clamp(-dy * 3, -1, 1);
+  if (D.run && HAZ && HAZ.near) { const at = a => [G.x + Math.sin(G.yaw + a) * 16, G.z + Math.cos(G.yaw + a) * 16], c = at(0);  // a hazard ahead or at the target: turn to whichever side is clear
+    if (HAZ.near(c[0], c[1], 10) || HAZ.near(tx, tz, 8)) { const l = at(.7), r = at(-.7), lb = HAZ.near(l[0], l[1], 10), rb = HAZ.near(r[0], r[1], 10); if (!lb || !rb) ax = !lb ? -1 : 1; } }
+  return [ax, clamp((ty - G.y) * .4, -1, 1)];
 }
 
 // ------------------------------------------------------------------ HUD
@@ -966,6 +1174,7 @@ function drawMap() { if (D.free && A) { if (MBV !== -2) { mbx.clearRect(0, 0, 25
     c.strokeStyle = 'rgba(127,255,224,' + (1 - pu).toFixed(2) + ')'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 7 + pu * 7, 0, 6.29); c.stroke();
     c.fillStyle = '#01080c'; c.beginPath(); c.arc(x, y, 6.5, 0, 6.29); c.fill(); c.strokeStyle = '#7fffe0'; c.lineWidth = 2.5; c.stroke();
     c.fillStyle = '#7fffe0'; c.beginPath(); c.moveTo(x - 3.2, y - 1.6); c.lineTo(x + 3.2, y - 1.6); c.lineTo(x, y + 2.6); c.closePath(); c.fill(); }
+  if (D.run && HAZ && HAZ.duskBand) { const B = HAZ.duskBand(); if (B && mp(B.x0, B.z0)) { const a0 = MP[0], b0 = MP[1]; mp(B.x1, B.z1); c.strokeStyle = 'rgba(120,70,200,' + (.55 * (B.k == null ? 1 : B.k)).toFixed(2) + ')'; c.lineWidth = 14; c.lineCap = 'round'; c.beginPath(); c.moveTo(a0, b0); c.lineTo(MP[0], MP[1]); c.stroke(); c.lineCap = 'butt'; } }  // the Dusk Front behind you
   if (mp(G.whx, G.whz)) { c.fillStyle = '#cde'; c.beginPath(); c.arc(MP[0], MP[1], 3.5, 0, 6.29); c.fill(); }
   c.fillStyle = '#ffe9a0'; c.beginPath(); c.moveTo(100, 92); c.lineTo(105, 105); c.lineTo(100, 102); c.lineTo(95, 105); c.closePath(); c.fill();
   c.strokeStyle = '#9ef6'; c.lineWidth = 1; c.beginPath(); c.arc(100, 100, 99, 0, 6.29); c.stroke(); }
@@ -976,8 +1185,18 @@ function onLine(R) { // would the current heading carry you through this ring?
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), den = fx * R.nx + fz * R.nz; if (Math.abs(den) < .2) return false; const t = ((R.x - G.x) * R.nx + (R.z - G.z) * R.nz) / den; if (t < 0 || t > 70) return false;
   const tt = t / Math.max(G.v, 1), px = G.x + fx * t - R.x, py = G.y + G.vy * tt - R.y, pz = G.z + fz * t - R.z; return Math.hypot(px, py, pz) < R.rad; }
 function nextRing() { let best = null, bd = 1e9; const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw); for (const R of RINGS) { if (R.gone || R.off || R.m === 3 || (R.grotto && !R.grotto.open) || R.used > G.t) continue; const dx = R.x - G.x, dz = R.z - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); const sc = d * (1.6 - f * .6); if (d > 8 && sc < bd) { bd = sc; best = R; } } return best; }
-const TG = { x: 0, y: 0, z: 0, l: '' };
+const TG = { x: 0, y: 0, z: 0, l: '' }, tgt = (x, y, z, l) => { TG.x = x; TG.y = y; TG.z = z; TG.l = l; return TG; };
+// Tide Run: the Last light ring, else a fish string ahead (short tail), else a ring, else the tide road ahead
+function runTarget() { const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), want = G.n >= 10 || RUN.grace > 0 || (RUN.light < 25 && G.n >= 3);
+  if (RUN.grace > 0) { const L = RINGS.find(R => R.last && !R.gone); if (L) return tgt(L.x, L.y, L.z, 'ring'); }
+  if (!want) { let S = null, bd = 1e9; for (const Q2 of SCH) { let k = 0, sy = 0; for (let i = Q2.i0; i < Q2.i0 + Q2.n; i++) if (WS[i] <= 0) { k++; sy = WF[i * 4 + 1]; } if (k < 3) continue;
+      const dx = Q2.x - G.x, dz = Q2.z - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); if (d < 12 || d > 260) continue; const sc = d * (1.6 - f * .6); if (sc < bd) { bd = sc; S = Q2; S.y = sy; } }
+    if (S) return tgt(S.x, S.y, S.z, 'fish'); }
+  const R = nextRing(); if (R && Math.hypot(R.x - G.x, R.z - G.z) < 400) return tgt(R.x, R.y, R.z, R.m > 1 ? 'gold ring' : 'ring');
+  if (ROAD && ROAD.ahead) { const P2 = ROAD.ahead(G.x, G.z, 120); if (P2) return tgt(P2.x, P2.y != null ? P2.y : Math.min(-10, gy(P2.x, P2.z) + 10), P2.z, 'tide road'); }
+  return null; }
 function nextTarget() {
+  if (D.run) return runTarget();
   if (D.free) { let best = null, bd = 1e9; if (G.ftg && !G.ftg.told) { best = G.ftg; bd = Math.hypot((best.ex != null ? best.ex : best.x) - G.x, (best.ex != null ? best.ez : best.z) - G.z) * .6; } for (const L of LMK) { if (L.told) continue; const d = Math.hypot(L.x - G.x, L.z - G.z); if (d < bd) { bd = d; best = L; } }
     for (const M of MARKS) { if (M.told) continue; const d = Math.hypot(M.x - G.x, M.z - G.z); if (d < bd) { bd = d; best = M; } }
     for (const C of CSYS) { if (C.told) continue; const d = Math.hypot(C.ex - G.x, C.ez - G.z); if (d < bd) { bd = d; best = C; } }
@@ -988,20 +1207,20 @@ function nextTarget() {
     if (best) { TG.x = best.x; TG.y = best.y; TG.z = best.z; TG.l = 'fish'; return TG; } }
   const R = nextRing(); if (!R) return null; TG.x = R.x; TG.y = R.y; TG.z = R.z; TG.l = R.m > 1 ? 'gold ring' : 'ring'; return TG; }
 function updHud(force) {
-  const T = D.T; if (G.score !== lsS || force) { lsS = G.score; scv.textContent = G.score; mfill.style.width = Math.min(100, G.score / T[2] * 100) + '%';
+  const T = D.T; if (D.run) runHud(force); else if (G.score !== lsS || force) { lsS = G.score; scv.textContent = G.score; mfill.style.width = Math.min(100, G.score / T[2] * 100) + '%';
     const m = $('#mtr'); m.style.setProperty('--p1', (T[0] / T[2] * 100) + '%'); m.style.setProperty('--p2', (T[1] / T[2] * 100) + '%');
     const nx = T.find(v => v > G.score); mtx.textContent = nx ? 'next pearl ' + nx : 'all pearls!'; m.querySelectorAll('s').forEach((e, k) => e.classList.toggle('got', G.score >= T[k])); }
   if (G.n !== lsN || force) { lsN = G.n; tln.textContent = G.n; }
   const ks = [0, 1, 2].map(t => keyIn(t) >= 0 ? ['<b style=color:#6ff>●</b>', '<b style=color:#d9a0ff>●</b>', '<b style=color:#ffd24a>●</b>'][t] : '').join(''); if (ks !== lsKy || force) { lsKy = ks; $('#kys').innerHTML = ks; }
-  if (G.secrets !== lsSe || force) { lsSe = G.secrets; $('#sec').innerHTML = D.free ? '' : IC.pearl + 'secrets ' + G.secrets + '/' + GROT.length; checkComplete(); }
-  if (G.rDone !== lsRg || force) { lsRg = G.rDone; $('#rgs').innerHTML = D.free ? '' : IC.ring + 'rings ' + G.rDone + '/' + G.rTot; }
+  if (!D.run && (G.secrets !== lsSe || force)) { lsSe = G.secrets; $('#sec').innerHTML = D.free ? '' : IC.pearl + 'secrets ' + G.secrets + '/' + GROT.length; checkComplete(); }
+  if (!D.run && (G.rDone !== lsRg || force)) { lsRg = G.rDone; $('#rgs').innerHTML = D.free ? '' : IC.ring + 'rings ' + G.rDone + '/' + G.rTot; }
   if (force || (G.frameN = (G.frameN || 0) + 1) % 3 === 0) drawMap();
-  if (G.streak !== lsK || force) { lsK = G.streak; $('#stk').textContent = G.streak ? 'CLEAN STREAK ×' + (1 + .5 * Math.min(G.streak, 4)) : ''; }
+  if (G.streak !== lsK || force) { lsK = G.streak; $('#stk').textContent = G.streak ? 'CLEAN STREAK ×' + (1 + .5 * Math.min(G.streak, stkCap())) : ''; }
   const v = Math.round(G.v), ab = SWI === 1 ? (G.shellCd > 0 ? 'SHELL ' + Math.ceil(G.shellCd) + 's' : 'SHELL READY') : SWI === 2 ? (G.dashT > 0 ? 'DASH!' : G.dashCd > 0 ? 'DASH ' + Math.ceil(G.dashCd) + 's' : 'DASH READY') : '', key = v + ab + G.flare + SWI; if (key !== lsV || force) { lsV = key; tsp.textContent = v + ' m/s' + (G.flare ? ' · hovering' : '');
     const al = $('#abl'); al.classList.toggle('hide', !SWI); if (SWI) { al.querySelector('small').textContent = ab; al.querySelector('.aico').innerHTML = SWI === 1 ? IC.shell : IC.bolt; } }
-  if (SWI) { const cd = SWI === 1 ? 1 - G.shellCd / 25 : G.dashT > 0 ? 1 : 1 - G.dashCd / 5, al = $('#abl'), q = cd.toFixed(2); if (al.dataset.q !== q || force) { al.dataset.q = q; al.style.setProperty('--cd', q); al.classList.toggle('rdy', cd >= 1); al.classList.toggle('wait', cd < 1); $('#bflare').style.setProperty('--cd', SWI === 2 ? q : 1); } } else if (force) $('#bflare').style.setProperty('--cd', 1);
-  const tl = Math.ceil(DIVE_T - G.t); if (tl !== lsT || force) { lsT = tl; tmr.textContent = fmt(tl); tmr.style.color = tl <= 30 ? '#ff9a8a' : ''; }
-  const sa = Math.round(G.t / DIVE_T * 200); if (sa !== lsSun || force) { lsSun = sa; const a = Math.PI * (1 - G.t / DIVE_T); sund.setAttribute('cx', (60 - Math.cos(a) * 52).toFixed(1)); sund.setAttribute('cy', (38 - Math.sin(a) * 30).toFixed(1)); sund.setAttribute('fill', G.t / DIVE_T > .8 ? '#ff8a5a' : '#ffd27a'); }
+  if (SWI) { const cd = SWI === 1 ? 1 - G.shellCd / (25 * cdm()) : G.dashT > 0 ? 1 : 1 - G.dashCd / (5 * cdm()), al = $('#abl'), q = cd.toFixed(2); if (al.dataset.q !== q || force) { al.dataset.q = q; al.style.setProperty('--cd', q); al.classList.toggle('rdy', cd >= 1); al.classList.toggle('wait', cd < 1); $('#bflare').style.setProperty('--cd', SWI === 2 ? q : 1); } } else if (force) $('#bflare').style.setProperty('--cd', 1);
+  const tl = Math.ceil(DIVE_T - G.t); if (!D.run && (tl !== lsT || force)) { lsT = tl; tmr.textContent = fmt(tl); tmr.style.color = tl <= 30 ? '#ff9a8a' : ''; }
+  const sa = Math.round(G.t / DIVE_T * 200); if (!D.run && (sa !== lsSun || force)) { lsSun = sa; const a = Math.PI * (1 - G.t / DIVE_T); sund.setAttribute('cx', (60 - Math.cos(a) * 52).toFixed(1)); sund.setAttribute('cy', (38 - Math.sin(a) * 30).toFixed(1)); sund.setAttribute('fill', G.t / DIVE_T > .8 ? '#ff8a5a' : '#ffd27a'); }
   flash.style.opacity = G.hurtT > 0 ? G.hurtT * 1.6 : 0;
   // ring payout labels
   const F0 = Math.sin(cam.yaw) * Math.cos(cam.pitch), F1 = Math.sin(cam.pitch), F2 = Math.cos(cam.yaw) * Math.cos(cam.pitch), R0 = -Math.cos(cam.yaw), R2 = Math.sin(cam.yaw);
@@ -1009,7 +1228,7 @@ function updHud(force) {
   let li = 0; const LP = [];
   for (let r = 0; r < RINGS.length && li < LBL.length; r++) { if (RINGS[r].gone || RINGS[r].off) continue; const R = RINGS[r], dx = R.x - cam.p[0], dy = R.y + R.rad + 1.2 - cam.p[1], dz = R.z - cam.p[2], cz = dx * F0 + dy * F1 + dz * F2;
     if (cz < 2 || cz > 110) continue; const cx = dx * R0 + dz * R2, cy = dx * U0 + dy * U1 + dz * U2, sx = (cx / cz / tx * .5 + .5) * W, sy = (.5 - cy / cz / ty * .5) * H;
-    const val = Math.round(G.n * (G.n + 1) / 2 * R.m * (1 + .5 * Math.min(G.streak, 4))); if (!val || sx < -50 || sx > W + 50 || sy < -20 || sy > H || blocked(R.x, R.y, R.z)) continue; const e = LBL[li++];
+    const val = Math.round(G.n * (G.n + 1) / 2 * R.m * (1 + .5 * Math.min(G.streak, stkCap())) * zm()); if (!val || sx < -50 || sx > W + 50 || sy < -20 || sy > H || blocked(R.x, R.y, R.z)) continue; const e = LBL[li++];
     R.on = onLine(R); let hintA = ''; if (!ST.free && !R.on && !G.cave) { const o = ringOff(R); if (Math.abs(o[1]) > R.rad * .7) hintA = o[1] > 0 ? '▲ ' : '▼ '; if (Math.abs(o[0]) > R.rad * .7) hintA += o[0] > 0 ? '◀ ' : '▶ '; }
     const txt = (R.on ? '✓ ' : hintA) + ('+' + val) + (R.m > 1 ? ' ×' + R.m : ''); if (e.textContent !== txt) e.textContent = txt; e.style.display = 'block'; let lx = clamp(sx, 70, W - 70), ly = clamp(sy, 110, H); for (const q of LP) if (Math.abs(q[0] - lx) < 90 && Math.abs(q[1] - ly) < 24) ly = q[1] - 26; LP.push([lx, ly]); e.style.transform = `translate(${Math.round(lx)}px,${Math.round(ly)}px) translate(-50%,-100%)`; e.style.color = R.m === 4 ? '#7fffe0' : R.m === 3 ? '#e2a6ff' : R.m === 2 ? '#ffd24a' : '#fff'; }
   for (; li < LBL.length; li++) if (LBL[li].style.display !== 'none') LBL[li].style.display = 'none';
@@ -1030,6 +1249,22 @@ function updHud(force) {
     if (cz > 1) { const sx = ((ax * R0 + az * R2) / cz / tx * .5 + .5) * W, sy = (.5 - (ax * U0 + ay * U1 + az * U2) / cz / ty * .5) * H; ret.style.display = 'block'; ret.style.transform = `translate(${Math.round(clamp(sx, 20, W - 20))}px,${Math.round(clamp(sy, 100, H - 20))}px)`; } else ret.style.display = 'none'; }
   else if (ret.style.display !== 'none') ret.style.display = 'none';
 }
+// Tide Run HUD: score toward your best, zone and multiplier, the sun gauge (#sun: the sun rides its arc with the light and lifts on a
+// cash-in, "+N s"), distance, the gift and objectives chips (none in run 1), and the dusk tint
+let lsRun = '';
+function duskSet(v) { const e = $('#dusk'), q = v.toFixed(2); if (e && e.dataset.v !== q) { e.dataset.v = q; e.style.opacity = q; } }
+function runHud(force) { const best = RUN.best || 0;
+  if (G.score !== lsS || force) { lsS = G.score; scv.textContent = G.score; mfill.style.width = (best ? Math.min(100, G.score / best * 100) : 0) + '%'; }
+  duskSet(Math.max(clamp(1 - RUN.light / LIGHT.duskAt, 0, 1) * .8, HAZ && HAZ.duskK ? HAZ.duskK() * .9 : 0));  // dusk, or the Dusk Front closing in
+  const chip = (RUNMETA && RUNMETA.pending && RUNMETA.pending() > 0 ? '<b class=gft>' + IC.star + 'GIFT READY</b>' : '')  // earned at a cash-in, handed over when calm water starts
+     + (!RUN.first && RUNMETA && RUNMETA.hudHTML ? RUNMETA.hudHTML() || '' : ''), gs = RUN.gainT > 0 ? '+' + Math.round(RUN.gain) + ' s' : '';
+  const key = [Math.round(RUN.shown * 4), RUN.zone, Math.ceil(RUN.light), Math.ceil(RUN.grace), gs, Math.round(G.dist / 10), G.score > best, chip].join('|'); if (key === lsRun && !force) return; lsRun = key;
+  mtx.textContent = (RUN.zone > 1 ? '×' + zm() + ' · ' : '') + 'zone ' + RUN.zone + ' · ' + (best ? (G.score > best ? 'new best!' : 'best ' + best) : 'first run');
+  const f = clamp(RUN.shown / RUN.lightMax, 0, 1), a = Math.PI * .5 * f; sund.setAttribute('cx', (60 - Math.cos(a) * 52).toFixed(1)); sund.setAttribute('cy', (38 - Math.sin(a) * 30).toFixed(1));
+  sund.setAttribute('fill', RUN.light < LIGHT.duskAt ? '#c78aff' : f < .3 ? '#ff8a5a' : '#ffd27a');
+  tmr.textContent = RUN.grace > 0 ? 'LAST LIGHT ' + Math.ceil(RUN.grace) : fmt(RUN.light); tmr.style.color = RUN.grace > 0 ? '#ffb86a' : RUN.light < LIGHT.duskAt ? '#d9a0ff' : '';
+  const g = $('#sung'); g.textContent = gs; g.classList.toggle('on', !!gs);
+  $('#rgs').innerHTML = IC.wave + fmtM(G.dist); $('#sec').innerHTML = chip; }
 function hudTick(dt) {
   popGap -= dt; if (popGap <= 0 && PQ.length) { const q = PQ.shift(); popShow(q[0], q[1], q[2]); popGap = .45; }
   for (const p of POP) if (p.t > 0) { p.t -= dt; const k = Math.max(0, p.t / 1.4); p.e.style.opacity = Math.min(1, k * 2); p.e.style.transform = `translate(-50%,${Math.round(-(1 - k) * 60)}px)`; }
@@ -1037,7 +1272,7 @@ function hudTick(dt) {
 }
 
 // ------------------------------------------------------------------ GPU entities: fish sprites, rings, jellies, shoal glow
-const NFI = MAXW + MAXT + MAXL, FI0 = 0, RI0 = NFI * 2, JB = RI0 + NR * 2, HB = JB + MAXJ * 2, DB = HB + 2, ND = 8, ENT = new Float32Array((DB + ND * 2) * 4);
+const NFI = MAXW + MAXT + MAXL, FI0 = 0, RI0 = NFI * 2, JB = RI0 + NR * 2, HB = JB + MAXJ * 2, DB = HB + 2, ND = 8, MAXH = 320, HZB = DB + ND * 2, ENT = new Float32Array((HZB + MAXH * 2) * 4);  // HZB: Tide Run hazard sprites (written by hazards.js fill())
 const WG = `
 @group(1) @binding(0) var<storage,read> ent:array<vec4f>;
 struct EO{@builtin(position) cp:vec4f,@location(0) uv:vec2f,@location(1) col:vec4f,@location(2) wp:vec3f,@location(3) n:vec3f}
@@ -1121,6 +1356,17 @@ c=base*(.12+fr*1.8+canal)+vec3f(1.,.55,.85)*gon*(.9+.6*pul)+vec3f(.5,.95,1.)*(ri
 else if(i.uv.x<4.){let l=i.uv.x-2.;c=mix(vec3f(.6,.9,1.),base,l)*(1.1-l*.7);al=.5*(1.-l*.8);}
 else{let l=i.uv.x-4.;let e=1.-abs(i.uv.y-.5)*2.;c=base*(.6+.9*e)+vec3f(1.,.6,.9)*.3*smoothstep(.6,1.,e);al=(.25+.35*e)*(1.-l*.7);}
 return vec4f(c*T*al,al*T.g);}
+// Tide Run hazard sprites (kinds 10-14, written by hazards.js fill()): drawn with premultiplied blending, so alpha 0 adds light and alpha > 0 darkens
+@vertex fn vsHz(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->EO{
+let a=ent[${HZB}u+ii*2u];let b=ent[${HZB}u+ii*2u+1u];var o:EO;if(a.w<=0.){return deadE();}let c=cr(vi)*2.-1.;o.uv=c;o.col=vec4f(0.,0.,0.,b.w);o.wp=a.xyz;
+if(b.w>=14.){var d=b.xyz;if(dot(d,d)<1e-4){d=vec3f(0.,0.,1.);}d=normalize(d);let vw=normalize(a.xyz-u.cam.xyz);var sd=cross(d,vw);if(dot(sd,sd)<1e-4){sd=u.rgt.xyz;}sd=normalize(sd);o.cp=u.vp*vec4f(a.xyz+d*c.x*a.w+sd*c.y*max(a.w*.06,.12),1.);return o;}
+o.cp=u.vp*vec4f(a.xyz+(u.rgt.xyz*c.x+u.upv.xyz*c.y)*a.w,1.);return o;}
+@fragment fn fsHz(i:EO)->@location(0) vec4f{let k=i.col.w;let p=i.uv;let r=length(p);let t=u.cam.w;let dist=distance(i.wp,u.cam.xyz);let T=exp(-SV*dist*.15);let hud=smoothstep(70.,130.,i.cp.y);let win=1.-smoothstep(.8,1.,r);
+if(k>=14.){let al=exp(-p.y*p.y*6.)*(1.-p.x*p.x)*(.6+.4*sin(p.x*9.-t*6.));return vec4f(vec3f(.55,.9,1.)*al*.45*T*hud,0.);}
+if(k>=13.){let tw=.55+.45*sin(t*7.+i.wp.x*3.+i.wp.z*2.);let spk=pow(max(1.-abs(p.x)*abs(p.y)*22.,0.),5.)*win;return vec4f(vec3f(.8,.42,1.)*(spk*1.4+exp(-r*r*10.)*.9)*tw*T*hud,0.);}
+if(k>=12.){let pu=.5+.5*sin(t*7.);let rg=abs(r-.55-.15*pu);return vec4f(vec3f(1.,.66,.18)*(exp(-r*r*4.)*.55+exp(-rg*rg*90.)*.9)*(.55+.45*pu)*win*T*hud,0.);}
+if(k>=11.){let wob=.85+.1*sin(atan2(p.y,p.x)*5.+t*.8)+.05*sin(atan2(p.y,p.x)*9.-t*1.3);let al=(1.-smoothstep(.35*wob,wob,r))*.82*exp(-SV*dist*.05)*hud;return vec4f(vec3f(.012,.008,.03)*al,al);}
+let rim=abs(r-.78);return vec4f(vec3f(.6,.92,1.)*(exp(-rim*rim*120.)*.8+exp(-length(p-vec2f(-.3,.35))*length(p-vec2f(-.3,.35))*60.)*.9)*win*T*hud,0.);}
 `;
 let P = null, entB = null, gE = null;
 function initGfx() {
@@ -1128,16 +1374,18 @@ function initGfx() {
   const m = SM(S_U + S_B + S_N + S_L + WG), lE = BL('r');
   entB = dev.createBuffer({ size: ENT.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); gE = BG(lE, [entB]);
   P = { fi: RP(m, [lC, lE], 'vsFi', 'fsFi', { ds: DT, ms: A.MS || 4, b: ADD }), ri: RP(m, [lC, lE], 'vsRi', 'fsRi', { ds: DT, ms: A.MS || 4, b: ADD }), ha: RP(m, [lC, lE], 'vsHa', 'fsHa', { ds: DT, ms: A.MS || 4, b: ADD }),
-    je: RP(m, [lC, lE], 'vsJe', 'fsJe', { ds: DT, ms: A.MS || 4, b: PRE }), dr: RP(m, [lC, lE], 'vsDo', 'fsDo', { ds: A.DS, ms: A.MS || 4 }), vl: RP(m, [lC, lE], 'vsVl', 'fsVl', { ds: A.DS, ms: A.MS || 4 }) };
+    je: RP(m, [lC, lE], 'vsJe', 'fsJe', { ds: DT, ms: A.MS || 4, b: PRE }), hz: RP(m, [lC, lE], 'vsHz', 'fsHz', { ds: DT, ms: A.MS || 4, b: PRE }), dr: RP(m, [lC, lE], 'vsDo', 'fsDo', { ds: A.DS, ms: A.MS || 4 }), vl: RP(m, [lC, lE], 'vsVl', 'fsVl', { ds: A.DS, ms: A.MS || 4 }) };
 }
 function fillEnt() {
-  const act = G.st === 'play' || G.st === 'pause';
+  const act = G.st === 'play' || G.st === 'pause' || G.st === 'gift' || G.st === 'runover';  // the sea stays alive behind the gift card and the Retry overlay
   let f = 0; const put = (x, y, z, s, dx, dy, dz, k) => { const e = (FI0 + f * 2) * 4; ENT[e] = x; ENT[e + 1] = y; ENT[e + 2] = z; ENT[e + 3] = s; ENT[e + 4] = dx; ENT[e + 5] = dy; ENT[e + 6] = dz; ENT[e + 7] = k; f++; };
   if (act) {
     const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), tvy = G.vy / Math.max(G.v, 1);
-    for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, ph = WF[o + 3] + G.wt * 1.3, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, t = dx * fx + dz * fz;
+    const hid = D.run && HAZ && HAZ.hidesFish ? HAZ.hidesFish : null, mb = D.run && HAZ && HAZ.murkBoost ? HAZ.murkBoost : null;  // Tide Run: fish hide inside the Dusk Front and glow brighter in murk
+    for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, ph = WF[o + 3] + G.wt * 1.3, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, t = dx * fx + dz * fz; if (hid && hid(WF[o], WF[o + 1], WF[o + 2])) continue;
       let hi = 0; if (G.st === 'play' && t > 0 && t < 30) { if (!ST.free) { lane(WF[o], WF[o + 2], LN); const lw = LN[0] - G.tw, ly = WF[o + 1] - G.ty; if (lw * lw + ly * ly * .5 < 3.1 * 3.1) hi = .5; } else { const lx = dx - fx * t, lz = dz - fz * t, ly = WF[o + 1] - (G.y + tvy * t); if (lx * lx + lz * lz + ly * ly * .5 < 3.1 * 3.1) hi = .5; } }
-      put(WF[o] + Math.sin(ph) * .3, WF[o + 1] + Math.sin(ph * 1.7) * .25, WF[o + 2] + Math.cos(ph) * .3, hi ? .56 : .46, Math.cos(ph), 0, -Math.sin(ph), 1 + hi); }
+      const bo = mb && Math.abs(dx) < 160 && Math.abs(dz) < 160 ? mb(WF[o], WF[o + 1], WF[o + 2]) || 0 : 0; if (bo > .3) hi = .5;
+      put(WF[o] + Math.sin(ph) * .3, WF[o + 1] + Math.sin(ph * 1.7) * .25, WF[o + 2] + Math.cos(ph) * .3, (hi ? .56 : .46) * (1 + .6 * bo), Math.cos(ph), 0, -Math.sin(ph), 1 + hi); }
     for (const gt of GROT) { const a = gt.pts[0], m = gt.pts[1];
       const mk = gt.cave ? gt.pts[1] : a, my2 = gt.cave ? mk[1] : a[1] + 5;
       if (gt.open && !gt.cave) put(mk[0], my2, mk[2], .9, 0, 0, 1, 4);  // cave secrets get no beacon: the pearl itself is the marker
@@ -1145,9 +1393,11 @@ function fillEnt() {
       if (gt.pearl) { const pp = gt.pp; put(pp[0], pp[1] + Math.sin(G.wt * 1.4) * .15, pp[2], 1.25, 0, 0, 1, 7); } }
     for (const K2 of KEYS) if (!K2.taken) { put(K2.x, K2.y + Math.sin(G.wt * 2 + K2.x) * .3, K2.z, .8, Math.cos(G.wt), 0, Math.sin(G.wt), 5 + [0, .3, .6][K2.t]); { const y0 = gy(K2.x, K2.z), y1 = -7, hl = (y1 - y0) / 2; put(K2.x, y0 + hl, K2.z, hl / 1.6, 0, 1, 0, 8 + [0, .3, .6][K2.t]); } put(K2.x, K2.y, K2.z, 2.6, 0, 0, 1, 4); }
     for (let i = 0; i < G.n; i++) { const o = i * 3, p = i ? (i - 1) * 3 : -1; const dx = p < 0 ? G.x - TF[o] : TF[p] - TF[o], dy = p < 0 ? G.y - TF[o + 1] : TF[p + 1] - TF[o + 1], dz = p < 0 ? G.z - TF[o + 2] : TF[p + 2] - TF[o + 2]; put(TF[o], TF[o + 1], TF[o + 2], TT[i] ? .6 : .38, dx, dy, dz, TT[i] ? 5 + [0, .3, .6][KEYS[TT[i] - 1].t] : 2); }
-    for (let i = 0; i < nL; i++) { const o = i * 8; put(LF[o], LF[o + 1], LF[o + 2], .34, LF[o + 3], LF[o + 4], LF[o + 5], LF[o + 7] ? 2 : 3 + Math.min(.99, LF[o + 6] / 2.5)); }
+    for (let i = 0; i < nL; i++) { const o = i * 8; put(LF[o], LF[o + 1], LF[o + 2], .34, LF[o + 3], LF[o + 4], LF[o + 5], LF[o + 7] ? 2 : 3 + Math.min(.99, LF[o + 6] / (2.5 * lwin()))); }
   }
   for (let i = f; i < NFI; i++) ENT[(FI0 + i * 2) * 4 + 3] = 0;
+  { let hn = 0; if (act && D.run && HAZ && HAZ.fill) { const hput = (x, y, z, sz, dx, dy, dz, k) => { if (hn >= MAXH) return; const e = (HZB + hn * 2) * 4; ENT[e] = x; ENT[e + 1] = y; ENT[e + 2] = z; ENT[e + 3] = sz; ENT[e + 4] = dx; ENT[e + 5] = dy; ENT[e + 6] = dz; ENT[e + 7] = k; hn++; }; HAZ.fill(hput, MAXH); }
+    for (let i = hn; i < MAXH; i++) ENT[(HZB + i * 2) * 4 + 3] = 0; }
   { let di = 0; if (act) for (const gt of GROT) { const op = gt.open ? (gt.openT != null ? (G.t - gt.openT) / 1.8 : 9) : 0; if (op >= 1 || gt.lock === 0 || gt.lock === 3) continue; for (const [mi, oi, mk] of [[1, 0, 0], [4, 5, 1]]) { if (di >= ND) break; const M = gt.mouths && gt.mouths[mk], m = M ? M.p : gt.pts[mi], o = gt.pts[oi], dx = M ? -M.n[0] : o[0] - m[0], dz = M ? -M.n[2] : o[2] - m[2], l = Math.hypot(dx, dz) || 1, e = (DB + di * 2) * 4, off = M ? 0 : 1.5;
       ENT[e] = m[0] + dx / l * off; ENT[e + 1] = m[1]; ENT[e + 2] = m[2] + dz / l * off; ENT[e + 3] = M ? M.r : gt.dr || 9.5; ENT[e + 4] = dx / l; ENT[e + 5] = op; ENT[e + 6] = dz / l; ENT[e + 7] = gt.lock === 2 ? 1 : (G.cyan ? 2.5 : 2); di++; } }
     for (; di < ND; di++) ENT[(DB + di * 2) * 4 + 7] = 0; }
@@ -1155,7 +1405,7 @@ function fillEnt() {
   { const e = (RI0 + (NR - 1) * 2) * 4; if (false) { lane(G.x, G.z, LN); const fy = floorAt(LN[2]); ENT[e] = G.x; ENT[e + 1] = Math.max(fy + .4, G.y - 30); ENT[e + 2] = G.z; ENT[e + 3] = 1.3; ENT[e + 4] = 0; ENT[e + 5] = 1; ENT[e + 6] = 0; ENT[e + 7] = 4; } else ENT[e + 7] = 0; }
   for (let j = 0; j < MAXJ; j++) { const e = (JB + j * 2) * 4, J = act ? JEL[j] : null; if (!J) { ENT[e + 7] = 0; continue; } ENT[e] = J.x; ENT[e + 1] = J.y; ENT[e + 2] = J.z; ENT[e + 3] = j; ENT[e + 4] = .55; ENT[e + 5] = .2; ENT[e + 6] = 1; ENT[e + 7] = 1.3; }
   const h = HB * 4; // shoal glow: a soft light that grows with the tail
-  if (act && G.n > 0) { const mid = Math.min(G.n - 1, G.n >> 1) * 3; ENT[h] = TF[mid]; ENT[h + 1] = TF[mid + 1]; ENT[h + 2] = TF[mid + 2]; ENT[h + 3] = 3 + Math.sqrt(G.n) * 1.4; ENT[h + 4] = 1; ENT[h + 5] = .6; ENT[h + 6] = .25; ENT[h + 7] = .05 + Math.min(G.n, 40) * .006; } else ENT[h + 3] = 0;
+  if (act && G.n > 0) { const mid = Math.min(G.n - 1, G.n >> 1) * 3; ENT[h] = TF[mid]; ENT[h + 1] = TF[mid + 1]; ENT[h + 2] = TF[mid + 2]; const lan = D.run && RUN.dusk ? 1.5 : 1; ENT[h + 3] = (3 + Math.sqrt(G.n) * 1.4) * lan; ENT[h + 4] = 1; ENT[h + 5] = .6; ENT[h + 6] = .25; ENT[h + 7] = (.05 + Math.min(G.n, 40) * .006) * lan * lan; } else ENT[h + 3] = 0;  // at dusk the shoal is the lantern
 }
 
 // ------------------------------------------------------------------ hooks for the renderer
@@ -1171,8 +1421,9 @@ window.__GAME = {
     A = api; initGfx(); G.st = 'menu'; cg('loadingStop'); buildDive(worldDive); D = DIVES[worldDive];
     $('#ld').textContent = TOUCH ? 'Tap Play. Headphones recommended.' : 'Headphones recommended.'; $('#mplay').disabled = false; $('#mfree').disabled = false; profBench(); if (pendingDive != null) { const pd = pendingDive; pendingDive = null; startDive(pd); } else menu(); if (BOOT && BOOT.go && !!DIVES[BOOT.d].free === !!DIVES[worldDive].free) startDive(BOOT.d);
     window.gameState = () => ({ state: G.st, dive: G.di + 1, diveName: D.n, score: G.score, pearlsAt: D.T, pearls: G.pearls, tail: G.n, speed: +G.v.toFixed(1), flare: !!G.flare, timeLeft: +(DIVE_T - G.t).toFixed(1),
-      cashIns: G.cash, cuts: G.cuts, streak: G.streak, grazes: G.grazes, longestTail: G.biggest, looseFish: nL, keys: [0, 1, 2].filter(t => keyIn(t) >= 0).map(t => KEYN[t]), secrets: G.secrets + '/' + GROT.length, pos: [+G.x.toFixed(1), +G.y.toFixed(1), +G.z.toFixed(1)], gameSpeed: SPEED });
-    window.__ready = 1; if (Q.has('debug')) window.__dbg = { G, DIVES, RINGS, PRM, JEL, CAVES, CSYS, startDive, sdf, hardDist, gy, GROT, KEYS, WHL, MG, MNT, mantaSpawn, whaleSpawn, SCH, WF, WS, get nW() { return nW; }, nextRing, get META() { return META; }, get SWI() { return SWI; }, metaSave, DE, achGive, get A() { return A; },
+      cashIns: G.cash, cuts: G.cuts, streak: G.streak, grazes: G.grazes, longestTail: G.biggest, looseFish: nL, keys: [0, 1, 2].filter(t => keyIn(t) >= 0).map(t => KEYN[t]), secrets: G.secrets + '/' + GROT.length, pos: [+G.x.toFixed(1), +G.y.toFixed(1), +G.z.toFixed(1)], gameSpeed: SPEED,
+      run: D.run ? { on: RUN.on, light: +RUN.light.toFixed(1), lightMax: RUN.lightMax, zone: RUN.zone, beat: RUN.beat, biome: RUN.biome, dist: Math.round(G.dist), s: Math.round(RUN.s), t: +RUN.t.toFixed(1), gifts: RUN.giftN, giftReady: RUNMETA && RUNMETA.pending ? RUNMETA.pending() : 0, second: RUN.second, grace: +RUN.grace.toFixed(1), cashN: RUN.cashN, cause: RUN.cause, best: RUN.best, runs: PROG.runs || 0, fish: nW, rings: RINGS.length, sch: SCH.length, items: RUNX.length + [...CELLS.values()].reduce((a, c) => a + c.items.length, 0), noLightLoss: NOLL } : null });
+    window.__ready = 1; if (Q.has('debug')) window.__dbg = { G, DIVES, RINGS, PRM, JEL, CAVES, CSYS, startDive, sdf, hardDist, gy, GROT, KEYS, WHL, MG, MNT, mantaSpawn, whaleSpawn, SCH, WF, WS, get nW() { return nW; }, nextRing, get META() { return META; }, get SWI() { return SWI; }, metaSave, DE, achGive, get A() { return A; }, RUN, MOD, CELLS, RUNX, startRun, runOver, runStream, LIGHT,
       tailPose(n, bend) { const sy = Math.sin(G.yaw), cy = Math.cos(G.yaw); for (let i = 0; i < n; i++) { const d = 2.4 + i * 1.55, b = bend * Math.sin(d * .06) * d * .35; TF[i * 3] = G.x - sy * d + cy * b; TF[i * 3 + 1] = G.y + .9 * Math.sin(d * .11) - d * .03; TF[i * 3 + 2] = G.z - cy * d - sy * b; TT[i] = 0; TJ[i] = -99; } G.n = n; } };  // promo captures
   },
   frame(dt, c) {
@@ -1183,7 +1434,7 @@ window.__GAME = {
       G.flareK += ((G.flare ? 1 : 0) - G.flareK) * (1 - Math.exp(-sdt * 6)); G.flapPh += sdt * (2.4 + G.v * .16) * (1 - G.flareK * .6);
       const aT = ((.95 + G.v * .03 + acc * 1.4 + cl) * glide) * (1 - G.flareK * .65); G.flapA += (aT - G.flapA) * (1 - Math.exp(-sdt * 3)); }
     if (G.st === 'intro' && G.goT) goTick();
-    if (G.st === 'play') { let left = sdt; while (left > 0 && G.st === 'play') { const h = Math.min(left, 1 / 60); step(h); left -= h; } updHud(false); }
+    if (G.st === 'play') { let left = sdt; while (left > 0 && G.st === 'play') { const h = Math.min(left, 1 / 60); step(h); left -= h; } updHud(false); } else if (G.st === 'runover') runoverTick(sdt);
     hudTick(dt);
     if (G.st === 'menu' || G.st === 'load' || G.st === 'loading') { menuAng += sdt * .02; const mx = Math.cos(menuAng) * 120, mz = Math.sin(menuAng) * 120; cam.p[0] = mx; cam.p[2] = mz;
       { // keep the camera above the real top surface (hS(.., 1); gy is the lowest floor, which is a cave floor over a cave) around it and along its view; it rises at once and settles down slowly
@@ -1207,25 +1458,30 @@ window.__GAME = {
     if (PHOTO) { PHOTO.a += dt * .05; const f = D.floor, tx = PHOTO.x, ty = f + 10, tz = PHOTO.z, r = PHOTO.r; cam.p[0] = tx + Math.cos(PHOTO.a) * r; cam.p[2] = tz + Math.sin(PHOTO.a) * r; cam.p[1] = Math.min(-9, Math.max(gy(cam.p[0], cam.p[2]) + 4, f + 22));
       const lx = tx - cam.p[0], ly = ty - cam.p[1], lz = tz - cam.p[2]; cam.yaw = Math.atan2(lx, lz); cam.pitch = Math.atan2(ly, Math.hypot(lx, lz)); }
     c.p[0] = cam.p[0]; c.p[1] = cam.p[1]; c.p[2] = cam.p[2]; c.yaw = cam.yaw; c.pitch = cam.pitch;
+    if (D.run && G.st === 'play' && HAZ && HAZ.duskK) { const k = HAZ.duskK() || 0; if (k > .05) { c.p[1] += Math.sin(G.wt * 31) * .12 * k; c.yaw += Math.sin(G.wt * 23) * .004 * k; } }  // the Dusk Front rumbles
     musicTick(dt); fillEnt(); A.dev.queue.writeBuffer(entB, 0, ENT);
     return G.wt;
   },
   uni(UF) {
     const k = !D.free && (G.st === 'play' || G.st === 'pause' || G.st === 'end') ? clamp(G.t / DIVE_T, 0, 1) : 0; UF[74] = (D.light[0] + (D.light[1] - D.light[0]) * k) * (G.hurtT > 0 ? 1 - G.hurtT * .25 : 1);
     UF[108] = G.whx; UF[109] = G.why; UF[110] = G.whz; UF[111] = D.free ? (WHL[0].on ? WHL[0].sg || 0 : 0) : D.whale ? G.wsg || 0 : 0; UF[112] = G.wdx || 0; UF[113] = 0; UF[114] = G.wdz || 1; UF[115] = 1;
-    for (let k = 0; k < 5; k++) { const m = MNT[k], o = 144 + k * 8, on = D.free && m.on; UF[o] = on ? m.x : 0; UF[o + 1] = on ? m.y : -5000; UF[o + 2] = on ? m.z : 0; UF[o + 3] = on ? m.bk : 0; UF[o + 4] = on ? Math.sin(m.h) : 0; UF[o + 5] = 0; UF[o + 6] = on ? Math.cos(m.h) : 1; UF[o + 7] = 0; }
+    for (let k = 0; k < 5; k++) { const m = MNT[k], o = 144 + k * 8, on = D.free && m.on; UF[o] = on ? m.x : 0; UF[o + 1] = on ? m.y : -5000; UF[o + 2] = on ? m.z : 0; UF[o + 3] = on ? m.bk : 0; UF[o + 4] = on ? Math.sin(m.h) : 0; UF[o + 5] = 0; UF[o + 6] = on ? Math.cos(m.h) : 1; UF[o + 7] = on && m.dark ? 1 : on && m.wr ? 2 : 0; }  // o+5 is the heading's y (the shader normalizes o+4..6), so the skin flag rides in o+7: 1 dark nipper, 2 dim-silver wrasse
     if (D.free && G.w2x != null) { UF[136] = G.w2x; UF[137] = G.w2y; UF[138] = G.w2z; UF[139] = WHL[1].on ? WHL[1].sg || 0 : 0; UF[140] = G.w2dx; UF[141] = 0; UF[142] = G.w2dz; UF[143] = 1; } else UF[143] = 0;
     const pitch = Math.atan2(G.vy, G.v), cp = Math.cos(pitch); UF[116] = G.x; UF[117] = G.y; UF[118] = G.z; UF[119] = G.turn * .62;
     UF[120] = Math.sin(G.yaw) * cp; UF[121] = Math.sin(pitch); UF[122] = Math.cos(G.yaw) * cp; UF[123] = G.st === 'menu' || G.st === 'load' || G.st === 'loading' ? 0 : PHOTO ? 1e-4 : swim().scale;
     UF[186] = SWI; UF[187] = skinCode(); UF[188] = SWI === 1 && G.shellCd <= 0 ? 1 : 0; UF[189] = G.shellFx || 0; UF[190] = [12, 4, 0][ST.inkm] || 0; UF[191] = G.dashT > 0 ? 1 : 0; if (G.st === 'menu') menuPreview(UF);
     UF[128] = D.sun[0] + (D.sun[1] - D.sun[0]) * k; UF[129] = 0;
     UF[124] = G.flapPh; UF[125] = G.flapA; UF[126] = clamp(G.turn * .45, -.5, .5); UF[127] = G.flareK;
+    if (D.run) { const dk = G.st === 'runover' ? .5 : RUN.on ? .55 + .45 * clamp(RUN.light / LIGHT.duskAt, 0, 1) : 1; UF[74] *= dk; UF[128] *= dk; }  // dusk: the light under 15 s, night once the sun has set
   },
-  draw(r) { if (!P) return; r.setBindGroup(1, gE); r.setPipeline(P.dr); r.draw(32 * 16 * 6, ND); r.setPipeline(P.vl); r.draw(32 * 16 * 6, ND); r.setPipeline(P.ha); r.draw(6); r.setPipeline(P.ri); r.draw(48 * 8 * 6, NR); r.setPipeline(P.je); r.draw((10 * 24 + 12 * 10 + 4 * 12) * 6, MAXJ); r.setPipeline(P.fi); r.draw(6, NFI); }
+  draw(r) { if (!P) return; r.setBindGroup(1, gE); r.setPipeline(P.dr); r.draw(32 * 16 * 6, ND); r.setPipeline(P.vl); r.draw(32 * 16 * 6, ND); r.setPipeline(P.ha); r.draw(6); r.setPipeline(P.ri); r.draw(48 * 8 * 6, NR); r.setPipeline(P.je); r.draw((10 * 24 + 12 * 10 + 4 * 12) * 6, MAXJ); r.setPipeline(P.fi); r.draw(6, NFI); if (P.hz && D.run && HAZ) { r.setPipeline(P.hz); r.draw(6, MAXH); } }
 };
 /*ROAD*/
 /*HAZ*/
 /*RUNMETA*/
 /*META*/
+// Tide Run module UI: runmeta.js's stylesheet and the Tide Shrine button (the modules are inlined just above)
+if (RUNMETA && RUNMETA.css) { const st = document.createElement('style'); st.textContent = RUNMETA.css; document.head.appendChild(st); }
+{ const b = $('#mshr'); if (b) { b.classList.toggle('hide', !(RUNMETA && RUNMETA.shrineHTML)); b.onclick = () => { SFX.click(); auInit(); shrineOpen(); }; } }
 scr('#menu');
 })();
