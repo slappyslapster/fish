@@ -153,19 +153,24 @@ for (const zone of [3, 4]) { // sandfalls
 { // Dusk Front
   const mkD = (base, restZ) => { const E = fresh(3, restZ); E.ENV.base = base; E.HAZ.build([site('dusk', 3)]); E.HAZ.dbg = []; return E; };
   for (const [nm, base] of [['Shellback', 13], ['Manta', 15], ['Sailfin', 17]]) {
-    const E = mkD(base, 700), R = sim(E, { v: .85 * base, n: 0, y: -28, z0: -20, T: 760 / (.85 * base) }), h = E.HAZ.L[0], w = E.HAZ.dbg.find(e => e.ev === 'wake'), lv = E.HAZ.dbg.find(e => e.ev === 'leave');
+    const R0 = {}, E = mkD(base, 700), R = sim(E, { v: .85 * base, n: 0, y: -28, z0: -20, T: 760 / (.85 * base), steer: () => { const h = E.HAZ.L[0]; if (h.st === 1) { if (R0.k0 == null) R0.k0 = E.HAZ.duskK(); R0.gmax = Math.max(R0.gmax || 0, h.d); } } }), h = E.HAZ.L[0], w = E.HAZ.dbg.find(e => e.ev === 'wake'), lv = E.HAZ.dbg.find(e => e.ev === 'leave');
     check('dusk speed 0.75 base, margin >= 1 m/s', 3, Math.abs(h.vf - .75 * base) < 1e-9 && .85 * base - h.vf >= 1, nm + ': front ' + f1(h.vf) + ' m/s, swimmer at 85% ' + f1(.85 * base) + ' (+' + f1(.85 * base - h.vf) + ')');
-    check('dusk spawn gap 4 s x (vf - 0.55 base)', 3, !!w && Math.abs(w.x - 4 * (h.vf - .55 * base)) < 1e-6, nm + ': ' + (w ? f1(w.x) : '-') + ' m behind');
+    check('dusk spawns 40 m behind, k starts low', 3, !!w && w.x === 40 && R0.k0 < .5, nm + ': ' + (w ? f1(w.x) : '-') + ' m behind (camera ~12 m), duskK at spawn ' + f1(R0.k0) + ', max gap ' + f1(R0.gmax) + ' m, never caught');
     check('dusk escape: +3 s, pop, RUNMETA', 3, !!lv && !lv.x && R.direct === 3 && E.ENV.pops.includes('You outran the dusk') && E.ENV.events.includes('dusk'), nm + ': direct light ' + R.direct + ', events ' + E.ENV.events.join(','));
   }
-  { const E = mkD(15, 2000), R = sim(E, { v: .55 * 15, n: 6, y: -28, z0: -5, T: 12 }), w = E.HAZ.dbg.find(e => e.ev === 'wake'), hit = E.HAZ.dbg.find(e => e.ev === 'hit');
-    check('dusk hover: closes in, tell >= 2 s', 3, !!hit && hit.x >= 2, 'caught ' + (hit ? f1(hit.x) : '-') + ' s after the rumble + streaks, light drain x' + f1(R.lmMax) + ', fish lost ' + R.lost);
+  for (const [nm, base] of [['Shellback', 13], ['Manta', 15], ['Sailfin', 17]]) { // hovering 7 s closes most of the gap; a full U-turn (Rt 8 m, 1 s back, turn again) closes it too
+    const E = mkD(base, 2000); let g7 = -1; sim(E, { v: .55 * base, n: 0, y: -28, z0: -5, T: 10, steer: G => { const h = E.HAZ.L[0]; if (h.st === 1 && h.age >= 7 && g7 < 0) g7 = h.d; } });
+    const E2 = mkD(base, 2000); let ph = 0, tb = 0, g0 = 0, gU = 99; sim(E2, { v: base, n: 0, y: -28, z0: -5, T: 12, steer: G => { const h = E2.HAZ.L[0]; if (h.st !== 1) return; if (!ph && h.age > 1) { ph = 1; g0 = h.d; }
+      if (ph === 1) { G.yaw += base / 8 * DT; if (G.yaw >= Math.PI) { G.yaw = Math.PI; ph = 2; tb = G.t; } } else if (ph === 2 && G.t - tb > 1) ph = 3; else if (ph === 3) { G.yaw += base / 8 * DT; if (G.yaw >= 2 * Math.PI) { G.yaw = 0; ph = 4; } } if (ph >= 1) gU = Math.min(gU, h.d); } });
+    check('dusk: hover 7 s / U-turn lets it close', 3, g7 >= 0 && g7 < 25 && gU < g0 - 15, nm + ': gap 40 -> ' + f1(g7) + ' m after 7 s hovering; U-turn ' + f1(g0) + ' -> ' + f1(gU) + ' m'); }
+  { const E = mkD(15, 2000), R = sim(E, { v: .55 * 15, n: 6, y: -28, z0: -5, T: 18 }), w = E.HAZ.dbg.find(e => e.ev === 'wake'), hit = E.HAZ.dbg.find(e => e.ev === 'hit');
+    check('dusk hover: catches, tell >= 2 s', 3, !!hit && hit.x >= 2, 'hovering Manta caught ' + (hit ? f1(hit.x) : '-') + ' s after the rumble + streaks, light drain x' + f1(R.lmMax) + ', fish lost ' + R.lost);
     check('dusk inside: x2, fish hidden', 3, Math.abs(R.lmMax - 2) < 1e-6 && E.HAZ.hidesFish(E.G.x, E.G.y, E.G.z - 20) && !E.HAZ.hidesFish(E.G.x, E.G.y, E.G.z + 40), 'lightMul ' + f1(R.lmMax) + ', behind hidden, ahead visible');
     check('dusk costs no fish, no light loss', 3, R.lost === 0 && R.direct === 0, '');
     E.MOD.nipBlock = 1; E.HAZ.step(DT); check('Dusk Lantern (nipBlock) -> x1', 3, E.HAZ.lightMul() === 1, 'lightMul ' + E.HAZ.lightMul());
     const sf = E.HAZ.L[0].sf; E.G.st = 'gift'; for (let s = 0; s < 120; s++) { E.G.t += DT; E.HAZ.step(DT); } check('dusk freezes outside play', 3, E.HAZ.L[0].sf === sf, 'front still after 2 s of gift card'); E.G.st = 'play'; }
   { const E = mkD(15, 2000); sim(E, { v: 15, n: 0, y: -28, z0: -5, T: 1 }); const h = E.HAZ.L[0], at = gap => { E.G.z = h.sf + gap; E.HAZ.step(0); return E.HAZ.duskK(); }, b = E.HAZ.duskBand();
-    check('duskK 0 at 120 m, 1 at 20 m', 3, at(121) === 0 && at(20) === 1 && at(70) > .4 && at(70) < .6, 'k(70 m) = ' + f1(at(70)));
+    check('duskK 0 at 60 m, 1 at 10 m', 3, at(61) === 0 && at(10) === 1 && at(35) > .4 && at(35) < .6, 'k(40 m spawn) = ' + f1(at(40)) + ', k(35 m) = ' + f1(at(35)));
     check('duskBand for the minimap', 3, !!b && b.z1 > b.z0 && Math.abs(b.s1 - h.sf) < 1e-6, b ? 'z ' + f1(b.z0) + ' -> ' + f1(b.z1) : 'none'); }
 }
 for (const zone of [3, 4]) { // Shadow Wrasse: the disabled fallback, still checked (speed <= 10 m/s, >= 2 s glint, <= 3 last fish, catchable)

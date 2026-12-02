@@ -211,10 +211,10 @@ var HAZ = (() => {
     hint: 'Sandfall: when the canyon rim glows amber, sand is about to pour down that side. Keep to the open side.', cue: [80, 60, 1.2, .05, 'sawtooth'] };
 
   // ------------------------------------------------------------------ Dusk Front (zone 3+ peak beats): a slow wall of silt and dark water rolling up the road
-  // behind you at 0.75 × base speed. No creature, no hard geometry. Spawns 4 s × (front speed − hover speed 0.55·base) behind, so hovering lets it close in;
+  // behind you at 0.75 × base speed. No creature, no hard geometry. Spawns 40 m behind along the road (beyond the chase camera, ~12 m back), so hovering or a U-turn lets it close in;
   // inside, light drains ×2 (×1 with MOD.nipBlock, the Dusk Lantern) and fish are hidden. Counter: keep swimming along the road. It freezes outside 'play'
   // and dissolves at the next rest beat: if it never caught you, "You outran the dusk" and +3 s light. Felt through HAZ.duskK() (rumble + screen-edge tint,
-  // 0 at a 120 m gap, 1 at 20 m) and HAZ.duskBand() (the dark band behind you, for the minimap). Site: { type: 'dusk', x, z } on a peak beat.
+  // 0 at a 60 m gap, 1 at 10 m) and HAZ.duskBand() (the dark band behind you, for the minimap). Site: { type: 'dusk', x, z } on a peak beat.
   let FR = null, DK = 0; const BAND = { on: 0, s0: 0, s1: 0, x0: 0, z0: 0, x1: 0, z1: 0, k: 0 };
   const roadS = (h, x, z) => { const sg = segAt(x, z); if (sg && sg.s != null) { if (sg.dir) { h.fdx = sg.dir[0]; h.fdz = sg.dir[1]; } return sg.s; } return h.s0 + (x - h.x) * h.dx + (z - h.z) * h.dz; };
   TY.dusk = {
@@ -223,12 +223,12 @@ var HAZ = (() => {
     kill(h) { if (FR === h) { FR = null; DK = 0; BAND.on = 0; } },
     step(h, t, dt) { if (h.st === 3) return; const ss = roadS(h, G.x, G.z);
       if (h.st === 0) { h.d = Math.abs(ss - h.s0); const sg = segAt(G.x, G.z); if (FR || ss < h.s0 || ss > h.s0 + 80 || (sg && sg.beat && String(sg.beat).slice(0, 4) !== 'peak')) return;
-        const b = typeof swim === 'function' ? swim().base : 15; h.vf = .75 * b; h.gap0 = 4 * (h.vf - .55 * b); h.sf = ss - h.gap0; h.st = 1; h.age = 0; FR = h; h.d = h.gap0; h.fx = G.x - h.fdx * h.gap0; h.fz = G.z - h.fdz * h.gap0;
+        const b = typeof swim === 'function' ? swim().base : 15; h.vf = .75 * b; h.gap0 = 40; h.sf = ss - h.gap0; h.st = 1; h.age = 0; FR = h; h.d = h.gap0; h.fx = G.x - h.fdx * h.gap0; h.fz = G.z - h.fdz * h.gap0;
         first('dusk', 'A Dusk Front rolls up the road behind you. Inside it, light drains twice as fast and fish hide: keep swimming along the road to stay ahead.');
         pop('DUSK FRONT BEHIND YOU', '#b9a6ff', 1); tone(55, 45, 2.2, .14, 'sawtooth'); log('wake', h, h.gap0); return; }
       if (G.st !== 'play') return;  // frozen under the gift card or pause
       if (h.st === 1) { h.age += dt; h.sf += h.vf * dt; const gap = ss - h.sf; h.d = Math.max(0, gap); const w = cl((4 - gap) / 8, 0, 1); if (w > .5 && !h.caught) { h.caught = 1; log('hit', h, h.age); }
-        DK = w; h.fa = 1; h.k = cl((120 - gap) / 100, 0, 1); if ((h.rk -= dt) <= 0) { h.rk = 3; if (h.k > 0) tone(50, 42, 2.6, .03 + .12 * h.k, 'sawtooth'); }  // rumble: louder as it closes
+        DK = w; h.fa = 1; h.k = cl((60 - gap) / 50, 0, 1); if ((h.rk -= dt) <= 0) { h.rk = 3; if (h.k > 0) tone(50, 42, 2.6, .03 + .12 * h.k, 'sawtooth'); }  // rumble: louder as it closes
         h.fx = G.x - h.fdx * gap; h.fz = G.z - h.fdz * gap;
         if (isRest(G.x, G.z) || (!segAt(G.x, G.z) && h.age > 60) || gap > 400) { h.st = 2; h.age = 0; log('leave', h, h.caught);
           if (!h.caught) { pop('You outran the dusk', '#ffe9a0', 1); if (typeof RUN !== 'undefined' && RUN) RUN.light = Math.min(RUN.lightMax || 120, RUN.light + 3); ev(h); } } }
