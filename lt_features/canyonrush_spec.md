@@ -49,3 +49,22 @@ Build this after the Tide Run bot-fix round is merged. It reuses the Tide Run mo
 
 ## Session target
 Runs of 1–4 minutes with instant retry: the "one more try" mode, complementing Tide Run's longer runs.
+
+## Revisions after the design review (these override the text above)
+- **Display name: "Riptide"** (in the game's voice; the code flag stays `rush`). The fail line is "The current let you go". Hints say "Your shoal guards you", not "shield". Riptide is a secondary menu button; PLAY (Tide Run) stays primary.
+- **Speed:** `0.004 m/s per metre`, with a per-swimmer cap of `base + 12` (Manta 27, Shellback 25, Sailfin 29 m/s). Speed rises in +1 m/s gear steps at each Opening, with a whoosh. In this mode the Sailfin's Dash adds +4 m/s instead of ×1.8.
+- **Shoal guard, graded:** a hit sheds half the tail (at least 5 fish); a hit with an empty tail ends the run. 1.5 s of grace after any hit. Shed fish drift forward with the current so they can really be caught again.
+- **Beats:** Openings last 8–10 s. A cave is its own beat after an Opening (never instead of one).
+- **Readability:**
+  - One dodge axis per obstacle set (left/right or up/down, never both).
+  - Bars get glowing edge strips on the danger side.
+  - The safe gap is marked by a cyan fish string.
+  - Banned combinations:
+    - a low bar over an urchin floor
+    - a curtain gap out of line with the next gate by more than the turning envelope
+    - sandfalls in a Squeeze
+    - any set within 1.5 s after a bend
+- **Forward-only as a visible current:** current streaks always flow down-canyon. Past 50° off the canyon direction the current eases you back, like the existing world-edge current. No hard stop.
+- **Start:** no obstacles for 6 s; the starter fish line threads one wide pillar gap; no run can end before 15 s.
+- **Best-distance buoy:** a softly glowing marker in today's canyon at your best distance.
+- **Bot anomalies added:** two-axis sets, a set within 1.5 s of a bend, a death in the first 15 s, more than 40 s between Openings.
