@@ -258,7 +258,7 @@ kbd{display:inline-block;min-width:16px;padding:2px 7px;margin:0 2px;border-radi
 #hud.run #mtr s{display:none}#hud.run #mtr{--p1:200%;--p2:200%}#sung{position:absolute;right:6px;top:2px;font:400 15px Lil;color:#ffe9a0;text-shadow:0 2px 0 #000a;opacity:0;transform:translateY(6px);transition:opacity .25s,transform .25s}#sung.on{opacity:1;transform:none}
 #dusk{inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at 50% 60%,#2a104000 30%,#3b1a6699 100%);mix-blend-mode:multiply;transition:opacity .6s}
 .chips .gft{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:9px;background:#3b1f5acc;border:1px solid #e2a6ff99;color:#f0d6ff;font:400 13px Lil;animation:bump 1.4s 3}
-#card.runc .rsub{margin:2px 0 6px;font:800 14px Nun;color:var(--mut)}#card.runc .rbest{margin:4px 0;font:800 15px Nun;color:#cff6ff}#card.runc .miss{margin:6px 0;font:800 15px Nun;color:#ffe9a0}
+#card.runc .rsub{margin:2px 0 6px;font:800 14px Nun;color:var(--mut)}#card.runc .rbest{margin:4px 0;font:800 15px Nun;color:#cff6ff}#card.runc .miss{margin:6px 0;font:800 15px Nun;color:#ffe9a0}#card.runc .tease{margin:6px 0;font:800 14px Nun;color:#d9b8ff}
 #cb button .kb{margin-left:8px;padding:1px 7px;border-radius:7px;background:#4a210022;border:1px solid #4a210055;font:800 12px Nun;letter-spacing:0;text-shadow:none}
 #ui #cb button.sm{height:40px!important;font-size:15px!important;align-self:center;padding:0 22px;background:#04202cb0;box-shadow:none;border-color:#62e6ff44}
 #mobj:empty{display:none}#mobj{max-width:100%}#shrb{max-width:min(720px,94vw);margin:0 auto}

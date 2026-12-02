@@ -74,7 +74,7 @@ const KEYC = [[.3, .95, 1], [.85, .45, 1], [1, .8, .2]], KEYN = ['cyan', 'violet
 let rs = 1; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647, rr = (a, b) => a + (b - a) * rnd();
 let D = DIVES[0];
 // ------------------------------------------------------------------ Tide Run state (shapes fixed in lt_features/tiderun_contract.md)
-var RUN = { on: 0, light: 70, lightMax: 120, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: 0, runs: 0,
+var RUN = { hq: [], tl: {}, on: 0, light: 70, lightMax: 120, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: 0, runs: 0,
   grace: 0, rings: 0, first: 0, dusk: 0, shown: 70, gain: 0, gainT: 0, res: null };  // extras: grace (Last light s left), rings (cash-ins), first (run 1 ever), shown (the sun gauge, eased)
 var MOD = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streakCap: 4, graze2: 0, cutHalf: 0, looseWin: 1, perFish: 1, cdMul: 1, keyRate: 1, nipBlock: 0, currentRide: 1, inkSight: 0, urchinProof: 0, geyserSurf: 0, windTail: 5, restLight: 1 };  // gift knobs (runmeta.js writes them; windTail, restLight are its perks); ls.js reads them at the existing knob sites, only when D.run
 const MOD0 = Object.assign({}, MOD);  // the defaults, restored at every run start
@@ -640,9 +640,9 @@ var HDI = -1;  // which obstacle hardDist last found nearest (grazes count once 
 function hardDist(x, y, z) {
   let d = 99; for (let i = 0; i < PRM.length; i++) { const p = PRM[i]; if (Math.abs(p.x - x) > 30 || Math.abs(p.z - z) > 30) continue; const e = primDist(p, x, y, z); if (e < d) { d = e; HDI = i; } }
   if (!G.violet) for (let i = 0; i < JEL.length; i++) { const j = JEL[i]; if (Math.abs(j.x - x) > 6 || Math.abs(j.z - z) > 6) continue; const e = Math.min(Math.hypot(j.x - x, (j.y - y) * 1.2, j.z - z) - j.r, Math.hypot(j.x - x, y - clamp(y, j.y - 4, j.y), j.z - z) - .55); if (e < d) { d = e; HDI = 1000 + i; } }
-  if (D.whale) { // whale body: a capsule along its heading
+  if (D.whale && !D.run) { // whale body: a capsule along its heading (soft in Tide Run: the calm whale never cuts)
     const hx = G.wdx, hz = G.wdz, px = x - G.whx, py = y - G.why, pz = z - G.whz, t = clamp(px * hx + pz * hz, -7, 7); const e = Math.hypot(px - hx * t, py, pz - hz * t) - 2.3; if (e < d) d = e; }
-  if (CSYS.length) { const e = spikeDist(x, y, z); if (e < d) { d = e; HDI = 6000 + (Math.floor(x / 6) & 255) * 256 + (Math.floor(z / 6) & 255); } }
+  if (CSYS.length) { const e = spikeDist(x, y, z); if (e < d) { d = e; HDI = 100000 + (Math.floor(x / 6) & 255) * 256 + (Math.floor(z / 6) & 255); } }  // 100000+: cave spikes (9000+ is hazards.js)
   if (SHIPB) { const lx0 = x - SHIPB.x, lz0 = z - SHIPB.z, c = Math.cos(SHIPB.yaw), s = Math.sin(SHIPB.yaw), along = lx0 * s + lz0 * c, side = lx0 * c - lz0 * s;
     const qa = Math.abs(along) - 17, qs = Math.abs(side) - 4.2, qy = Math.abs(y - SHIPB.y - 1) - 4; const e = Math.hypot(Math.max(qa, 0), Math.max(qs, 0), Math.max(qy, 0)) + Math.min(Math.max(qa, qs, qy), 0); if (e < d) d = e; }
   if (D.run && HAZ && HAZ.dist) { const e = HAZ.dist(x, y, z); if (e < d) { d = e; HDI = 9000 + (HAZ.id | 0); } }
@@ -701,7 +701,9 @@ async function startDive(i, retry) { if (D && D.run && RUN.on) runBank('quit'); 
   D = DIVES[i];
   populate(); G.rTot = RINGS.length; G.bonusNext = 0; G.bonusTold = 0; G.bonusOn = 0; if (!D.free) { PROG.rtot[G.di] = RINGS.length; PROG.rings[G.di] = Math.min(PROG.rings[G.di] || 0, RINGS.length); PROG.secrets[G.di] = Math.min(PROG.secrets[G.di] || 0, GROT.length); saveProg(); } G.rDone = 0; G.cplTold = diveDone(G.di); for (const gt of GROT) { gt.open = gt.lock === 0 || gt.lock === 3; gt.seen = 0; gt.pearl = !D.free; } for (const L of LMK) L.told = 0; TT.fill(0); G.secrets = 0;
   G.x = 0; G.z = 0; G.y = Math.min(-10, topY(0, 0) + 12); G.yaw = D.run ? startYaw() : openHeading(0, G.y, 0, rnd() * TAU); G.vy = 0; if (D.run) { G.dist = 0; startRun(); }
-  { const i0 = nW, r0 = RINGS.length; G.starter = (!D.free || D.run) && !PROG.fd && !retry ? starterRun() : 0; if (D.run) runAdopt(i0, r0); } drawMapBase(); if (D.free) { whaleSpawn(WHL[0], true); whaleSpawn(WHL[1], true); MG.on = 0; MG.cd = 25; MNT.forEach(m => m.on = 0); }
+  { const i0 = nW, r0 = RINGS.length; G.starter = (!D.free || D.run) && !PROG.fd && !retry ? starterRun() : 0; if (D.run) runAdopt(i0, r0);
+    if (D.run && G.starter) for (const c of CELLS.values()) for (const it of c.items) if (it.k === 'ring' && Math.hypot(it.x, it.z) < 160) it.used = 1; }  // the starter's gold ring replaces any road ring near the start
+  drawMapBase(); if (D.free) { whaleSpawn(WHL[0], true); whaleSpawn(WHL[1], true); MG.on = 0; MG.cd = 25; MNT.forEach(m => m.on = 0); }
   swimStart(); G.hsDone = 0;
   G.n = 0; G.whth = 0; G.cutEv = 0; G.cutCd = 0; G.warn = 0; G.streak = 0; G.graze = 99; G.grazeCd = 0; G.grazes = 0; G.score = 0; G.cuts = 0; G.cash = 0; G.biggest = 0; G.pearls = 0; G.t = 0; G.v = 12; G.flare = 0; G.stun = 0; G.hurtT = 0; G.warned = 0; G.dist = 0; nL = 0; G.whth = 0;
   for (let k = 0; k < nW; k++) WS[k] = 0;
@@ -764,8 +766,8 @@ function startYaw() { const a = runYaw(0, 0); if (a != null) return a; if (runYa
 function runSeg() { const q = ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null; return q && q.beat ? q : fallbackBeat(G.dist); }
 function startRun() { Object.assign(MOD, MOD0);
   Object.assign(RUN, { on: 1, light: LIGHT.start, lightMax: LIGHT.cap, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: PROG.best[RUNI] || 0, runs: PROG.runs || 0,
-    grace: 0, giftN: 0, giftAt: 0, rings: 0, first: PROG.runs ? 0 : 1, dusk: 0, gain: 0, gainT: 0, res: null, wr: null, pend: null, pendT: 0, seenB: {} });
-  for (const m of MNT) { m.dark = 0; m.wr = 0; m.on = 0; } G.goldN = 0;
+    grace: 0, giftN: 0, giftAt: 0, rings: 0, first: PROG.runs ? 0 : 1, dusk: 0, gain: 0, gainT: 0, res: null, wr: null, pend: null, pendT: 0, seenB: {}, banT: {}, tl: {}, hq: [], sinkTold: 0, cutT: -9, cutSum: 0, cutPop: null, cutSfx: -9 });
+  for (const m of MNT) { m.dark = 0; m.wr = 0; m.on = 0; } G.goldN = 0; G.ap = null;
   if (ROAD && ROAD.reset) ROAD.reset(DSEED); if (HAZ && HAZ.reset) HAZ.reset(); if (RUNMETA && RUNMETA.reset) RUNMETA.reset();  // RUNMETA applies shrine perks to RUN / MOD here
   RUN.shown = RUN.light; CELLS.clear(); RUNX.length = 0; freeJellies(G.x, G.z); runCells();  // jellies first: hazards.js re-inserts its own into the free JEL slots
   const q = runSeg(); RUN.beat = q.beat; RUN.biome = q.biome || 'open'; RUN.zone = Math.max(1, q.zone || 1); }
@@ -778,12 +780,14 @@ const BIOMEN = { open: 'Open water', kelp: 'Kelp meadow', spires: 'Spire forest'
 function runBeat(dt) { const q = runSeg(); RUN.s = q.s || 0; if (q.biome) RUN.biome = q.biome;
   if (q.zone > RUN.zone) { RUN.zone = q.zone; RE('zone', q.zone); pop('ZONE ' + q.zone + '  ×' + zm(), '#7fffe0', 1); SFX.pearl(1); }  // zone 1 is the start: banners begin at zone 2
   // a beat has to hold for a moment before it counts, so swimming along a boundary never flickers banners and events
-  if (q.beat === RUN.beat) { RUN.pend = null; return; } if (q.beat !== RUN.pend) { RUN.pend = q.beat; RUN.pendT = 0; return; } RUN.pendT += dt; if (RUN.pendT < .8) return;
+  if (q.beat === RUN.beat) { RUN.pend = null; return; } if (q.beat !== RUN.pend) { RUN.pend = q.beat; RUN.pendT = 0; return; } RUN.pendT += dt; if (RUN.pendT < 3) return;  // the held beat also sets the drain, so a boundary can't be farmed
   const prev = RUN.beat; RUN.beat = q.beat; RUN.pend = null; onBeat(prev, q.beat); }
 // beat events (the sawtooth): a golden shoal where a build gives way to the first peak, the whale's gold ring in the calm after a peak,
 // and earned gifts are handed over when calm water starts, never right at a ring
 function onBeat(prev, b) { RE('beat', b); const peak = b === 'peakA' || b === 'peakB', rest = b === 'rest' || b === 'rest2';
-  if (peak) pop((BIOMEN[RUN.biome] || BEATN[b]).toUpperCase(), '#ffc78a'); else if (!RUN.seenB[BEATN[b]]) { RUN.seenB[BEATN[b]] = 1; pop(BEATN[b].toUpperCase(), '#bfefff'); }  // calm/build banners once a run
+  const ban = (t, c) => { if (G.t - (RUN.banT[t] || -99) < 20) return; RUN.banT[t] = G.t; pop(t, c); };  // a banner never repeats within 20 s
+  if (peak) ban((BIOMEN[RUN.biome] || BEATN[b]).toUpperCase(), '#ffc78a'); else if (!RUN.seenB[BEATN[b]]) { RUN.seenB[BEATN[b]] = 1; ban(BEATN[b].toUpperCase(), '#bfefff'); }  // calm/build banners once a run
+  if (b === 'rest2') runTut('cave');
   if (prev === 'build' && b === 'peakA' && !(ROAD && ROAD.spots)) runShoal();  // the road places its own golden shoal
   if (rest && (prev === 'peakA' || prev === 'peakB')) runWhaleRing();
   if (rest && RUNMETA && RUNMETA.wantOffer && RUNMETA.wantOffer()) RUN.giftAt = G.t + 2.5; }  // settle into the calm first
@@ -797,6 +801,8 @@ function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== 'play') return; 
   RUNMETA.offer(() => { RUN.giftN++; if (G.st === 'gift') { G.st = 'play'; G.idle = 0; lockPointer(); curStyle(); } }); }
 // every sim step of a run: beats, the whale ring, gifts, and the sun
 function runLight(dt) { RUN.t += dt; RUN.dist = G.dist; runBeat(dt); RUN.gainT = Math.max(0, RUN.gainT - dt);
+  while (RUN.hq.length && G.t - RUN.hq[0][2] > 20) RUN.hq.shift(); if (RUN.hq.length && hint(RUN.hq[0][0], RUN.hq[0][1])) RUN.hq.shift();  // queued lessons
+  if (!RUN.sinkTold && RUN.light < 30 && RUN.cashN) { RUN.sinkTold = 1; runTut('sink'); }
   if (RUN.giftAt && G.t >= RUN.giftAt) { // never with a ring just ahead; retry each second while the calm lasts (an unopened gift waits for the next one)
     const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), ringAhead = RINGS.some(R => !R.gone && !R.off && Math.hypot(R.x - G.x, R.z - G.z) < 40 && (R.x - G.x) * fx + (R.z - G.z) * fz > 0);
     if (RUN.beat !== 'rest' && RUN.beat !== 'rest2') RUN.giftAt = 0; else if (ringAhead) RUN.giftAt = G.t + 1; else { RUN.giftAt = 0; runGift(); if (G.st !== 'play') return; } }
@@ -836,7 +842,7 @@ function runOver(cause) { if (G.st !== 'play') return; const miss = runMiss(); R
   const html = `<p class=rsub>Zone ${RUN.zone} · ${fmtM(G.dist)} · ${RUN.rings} ring${RUN.rings === 1 ? '' : 's'}</p><div class=sbig>${G.score}${r.nb ? '<span class=nb>NEW BEST</span>' : ''}</div>`
     + (!r.nb && r.prev > G.score ? `<p class=rbest>${r.prev - G.score} short of your best</p>` : '') + (miss ? `<p class=miss>${miss}</p>` : '')
     + `<div class=earn><span>+${r.sd} ${IC.sd}</span>${r.fb ? `<span>+${r.fb} ${IC.sd} first-run bonus</span>` : ''}${r.rank ? `<span class=rk2>#${r.rank} on your Tide Run table</span>` : ''}</div>`
-    + (RUNMETA && RUNMETA.endHTML ? RUNMETA.endHTML() : '') + goalHTML();
+    + (((RUNMETA && RUNMETA.bestZone ? RUNMETA.bestZone() : RUN.zone) === 2) ? '<p class=tease>Zone 3 ahead: sandfalls and the Dusk Front.</p>' : '')  /* reached zone 2, never zone 3 */ + (RUNMETA && RUNMETA.endHTML ? RUNMETA.endHTML() : '') + goalHTML();
   card('The sun has set', html, '', [['Dive again', () => startDive(RUNI, 1)], pk ? ['Buy ' + pk.name + ' and dive (' + pk.cost + ' ◎)', () => { if (RUNMETA && RUNMETA.buy) RUNMETA.buy(pk.id); startDive(RUNI, 1); }] : null, ['Menu', menu]].filter(Boolean));
   $('#card').classList.add('runc'); const cb = $('#cb'); if (!TOUCH && cb.firstChild) cb.firstChild.insertAdjacentHTML('beforeend', '<kbd class=kb>Space</kbd>'); if (cb.children.length > 1) cb.lastChild.classList.add('sm'); }
 // while the Retry overlay is up: whales, mantas and the drifting shoal keep moving (no gameplay)
@@ -852,7 +858,14 @@ function tutStart() { tut = G.di === 0 && !PROG.tutDone ? 1 : 64 | 128 | 256 | 5
   if ((tut & 63) === 1) hint((TOUCH ? (ST.tc === 1 ? 'Use the stick on the left to steer.' : 'Drag anywhere to steer.') : ST.mc ? 'Click, then steer with the mouse or WASD.' : 'Point the mouse where you want to swim, or use WASD.') + (G.starter ? ' Follow the glowing fish into the gold ring ahead!' : ' Swim into the glowing fish.'), 7);
   else if (G.di === 1) { hint('First pearl at ' + D.T[0] + '. ' + (ST.ft ? 'Tap' : 'Hold') + ' HOVER (' + (TOUCH ? 'button' : 'Space') + ') for tight turns.', 6); $('#bflare').classList.add('pulse'); setTimeout(() => $('#bflare').classList.remove('pulse'), 8000); }
   else hint((G.di + 1) + '. ' + D.n + ': first pearl at ' + D.T[0] + ' points.', 5); }
-function tutEvent(e) { if (D.free) return;
+// Tide Run lessons (tutEvent's dive lessons plus two of its own), shown through runHint: run 1 always, later runs only those never seen
+const RTUT = { join: 'Each fish makes you faster. Fly through a ring to cash in.', cash: 'Longer tails pay far more: 10 fish = 55, 30 = 465.', cut: 'Cut! Grab the blinking fish back quickly.',
+  warn: 'Red ! = rock ahead. Steer away or HOVER to turn tighter.', streak: 'Clean streak! No cuts between cash-ins: up to ×3.', graze: 'Graze! Skim close past rock for a free fish.',
+  cave: 'A cave ahead. Cash in first: a short tail turns tighter.', sink: 'The sun is sinking. Fly your shoal through a ring to lift it.' };
+function runTut(e) { const t = RTUT[e]; if (!t || (e === 'join' && G.n < 3)) return; const seen = PROG.rtut || (PROG.rtut = {}); if (RUN.tl[e] || (seen[e] && !RUN.first)) return; RUN.tl[e] = 1; if (!seen[e]) { seen[e] = 1; saveProg(); } runHint(t, 5); }
+// a hint that waits its turn (the 6 s spacing) instead of being dropped; stale ones (20 s) are skipped
+function runHint(t, d) { if (!RUN.hq.length && hint(t, d)) return; RUN.hq.push([t, d, G.t]); }
+function tutEvent(e) { if (D.run) { if (RUN.on) runTut(e); return; } if (D.free) return;
   if (!tut) return;
   if (e === 'join' && (tut & 63) === 1 && G.n >= 3) { tut = (tut & ~63) | 2; hint('Each fish makes you faster. Fly through a ring to cash in.', 5); }
   else if (e === 'cash' && (tut & 63) <= 3) { tut = (tut & ~63) | 4; hint('Longer tails pay far more: 10 fish = 55, 30 = 465.', 5); }
@@ -979,7 +992,10 @@ function cut(k, why) { // fish k..n-1 scatter; lost keys swim back home
   if (k >= G.n) return; if (shellBlock()) return; if (D.run && MOD.cutHalf) k += (G.n - k) >> 1; onCut(); RE('cut', G.n - k); if (keyIn(0) >= k || keyIn(1) >= k || keyIn(2) >= k) pop('KEY LOST: it swam home', '#ffb0b0');
   loseKeys(k); const v = G.v, fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
   for (let i = k; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], fx * v * .35 + (Math.random() - .5) * 6, (Math.random() - .3) * 3, fz * v * .35 + (Math.random() - .5) * 6, 0); }
-  const lost = G.n - k; G.n = k; G.goldN = Math.min(G.goldN || 0, k); G.cuts++; G.cutEv++; G.cutCd = .8; if (G.streak) setTimeout(() => pop('streak lost', '#ff9ce8'), 350); G.streak = 0; SFX.cut(); G.hurtT = .45; pop('✂ TAIL CUT  −' + lost + (G.streak ? '' : ''), '#ff9ce8', 1); tutEvent('cut');
+  const lost = G.n - k; G.n = k; G.goldN = Math.min(G.goldN || 0, k); G.cuts++; G.cutEv++; G.cutCd = D.run && why === 'hard' ? 2 : .8; if (G.streak) setTimeout(() => pop('streak lost', '#ff9ce8'), 350); G.streak = 0; G.hurtT = .45;
+  if (D.run) { if (G.t - RUN.cutSfx > 1.5) { RUN.cutSfx = G.t; SFX.cut(); }
+    const p = RUN.cutPop; if (p && G.t - RUN.cutT < 3 && p.t > 0 && p.e.textContent.startsWith('✂')) { RUN.cutSum += lost; p.e.firstChild.textContent = '✂ −' + RUN.cutSum; p.t = 1.4; } else { RUN.cutSum = lost; RUN.cutPop = popShow('✂ TAIL CUT  −' + lost, '#ff9ce8', 1); } RUN.cutT = G.t; }
+  else { SFX.cut(); pop('✂ TAIL CUT  −' + lost + (G.streak ? '' : ''), '#ff9ce8', 1); } tutEvent('cut');
 }
 function cashIn(m) {
   const n = G.n; if (n === 0) { SFX.empty(); return; }
@@ -1096,7 +1112,7 @@ function after(dt, px, py, pz) {
   { const sl = Math.hypot(G.x - px, G.y - py, G.z - pz); if (sl > 1.2) { const ns = Math.min(10, Math.ceil(sl / 1.2)); for (let q = 1; q < ns; q++) { const u = q / ns; hd = Math.min(hd, hardDist(px + (G.x - px) * u, py + (G.y - py) * u, pz + (G.z - pz) * u)); } } }  // swept: fast swimmers can't tunnel through gates
   if (hd < 2.2 && hd >= .7) { if (hd < G.graze) G.gzId = hdI; G.graze = Math.min(G.graze, hd); } else if (hd >= 2.2 && G.graze < 2.2) { if (G.grazeCd <= 0 && G.cutCd <= 0 && G.n < MAXT && G.v >= 10 && G.t - (GZ.has(G.gzId) ? GZ.get(G.gzId) : -99) > 10) { GZ.set(G.gzId, G.t); const t = G.n * 3; TF[t] = G.x; TF[t + 1] = G.y; TF[t + 2] = G.z; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.grazes++; SFX.join(G.n); pop('GRAZE +1', '#9ff', 1); tone(1400, 1800, .08, .06, 'sine'); G.grazeCd = 1; tutEvent('graze'); onGraze();
       if (D.run && RUN.on) { for (let q = 0; q < MOD.graze2 && G.n < MAXT; q++) { const t2 = G.n * 3; TF[t2] = G.x; TF[t2 + 1] = G.y; TF[t2 + 2] = G.z; TT[G.n] = 0; TJ[G.n] = G.t; G.n++; } RUN.light = Math.min(RUN.lightMax, RUN.light + LIGHT.graze); RE('graze'); } } G.graze = 99; }
-  if (G.stun <= 0 && hd < .7) { G.graze = 99; const lost = G.n; if (lost) cut(0); else { G.streak = 0; } SFX.ram(); G.stun = .7; G.hurtT = .6; if (ST.free) { G.yaw += Math.PI * .5 * (Math.random() < .5 ? -1 : 1) * .5; G.x = px; G.y = py; G.z = pz; } else { G.wv = (G.wv > 0 ? -1 : 1) * 5; } }
+  if (G.stun <= 0 && hd < .7) { G.graze = 99; const lost = G.n; if (lost) cut(0, 'hard'); else { G.streak = 0; } SFX.ram(); G.stun = .7; G.hurtT = .6; if (ST.free) { G.yaw += Math.PI * .5 * (Math.random() < .5 ? -1 : 1) * .5; G.x = px; G.y = py; G.z = pz; } else { G.wv = (G.wv > 0 ? -1 : 1) * 5; } }
   // the tail swims along your trail
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
   for (let i = 0; i < G.n; i++) { trailAt(1.8 + i * .85, TP); const o = i * 3, ph = G.wt * 3 + i * .7, r = .25 + .1 * Math.sin(i * 1.3);
@@ -1106,7 +1122,7 @@ function after(dt, px, py, pz) {
   G.cutCd = Math.max(0, G.cutCd - dt);
   for (let i = 0; i < G.n && G.cutCd <= 0; i++) { const o = i * 3, x = TF[o], y = TF[o + 1], z = TF[o + 2];
     { const a = G.t - TJ[i]; if (a >= 0 && a < 1.4) continue; }  // a fish that just joined is still swimming to its place in the tail
-    if (hardDist(x, y, z) < .35) { cut(i); break; }
+    if (hardDist(x, y, z) < .35) { cut(i, 'hard'); break; }
     if (i >= 8 && Math.abs(x - G.x) < 1.1 && Math.abs(z - G.z) < 1.1 && Math.hypot(x - G.x, y - G.y, z - G.z) < .95) { cut(i); break; } }
   // gather wild fish (a gift can widen the catch radius in runs)
   const cr = 3.3 * (D.run ? MOD.catchR : 1);
@@ -1135,20 +1151,36 @@ function looseTick(dt) { const lw = 2.5 * lwin(), cat = G.st === 'play';
 }
 // test autopilot: follow the centre line, drift toward fish ahead
 function autopilot(ringN) {  // ?auto: follows fish strings, hops to the next string ahead, and takes a long tail through a ring
-  let tx = G.x + Math.sin(G.yaw) * 20, ty = gy(G.x, G.z) + 10, tz = G.z + Math.cos(G.yaw) * 20, best = 1e9; if (Math.hypot(G.x, G.z) > WR - 40) { tx = 0; tz = 0; }
+  let tx = G.x + Math.sin(G.yaw) * 20, ty = gy(G.x, G.z) + 10, tz = G.z + Math.cos(G.yaw) * 20, best = 1e9, ring = null; if (Math.hypot(G.x, G.z) > WR - 40) { tx = 0; tz = 0; }
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), R = (G.n >= (ringN || +Q.get('autoring') || 16) || (D.run && (RUN.light < 25 || RUN.grace > 0) && G.n >= 3)) && (!D.free || D.run) ? nextRing() : null;  // ?autoring=N: tail length the autopilot cashes in at
   // Tide Run with the road: fish behind (along the road) are ignored, and a long tail or a stray far off the road heads down the road,
   // where the rings are; otherwise the swimmer circles the respawning fish near the start for ever
   const rd = D.run && ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null, rdx = rd && rd.dir ? rd.dir[0] : 0, rdz = rd && rd.dir ? rd.dir[1] : 0, P0 = rd && ROAD && ROAD.ahead && (rd.d > 80 || (R && G.n >= (ringN || 16))) ? ROAD.ahead(G.x, G.z, 60) : null;
-  if (R && Math.hypot(R.x - G.x, R.z - G.z) < 140) { tx = R.x; ty = R.y; tz = R.z; }
+  if (R && Math.hypot(R.x - G.x, R.z - G.z) < 140) { tx = R.x; ty = R.y; tz = R.z; ring = R; }
   else if (P0) { tx = P0.x; tz = P0.z; ty = P0.y != null ? P0.y : Math.min(-10, gy(tx, tz) + 10); }
   else { for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, f = dx * fx + dz * fz; if (f < 3 || f > 22 || dx * rdx + dz * rdz < -5) continue; const d = dx * dx + dz * dz; if (d < best) { best = d; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
     if (best > 1e8) for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / Math.max(d, 1); if (d > 110 || f < .35 || dx * rdx + dz * rdz < -5) continue; const sc = d * (1.6 - f); if (sc < best) { best = sc; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
     if (best > 1e8 && D.run && ROAD && ROAD.ahead) { const P2 = ROAD.ahead(G.x, G.z, 60); if (P2) { tx = P2.x; tz = P2.z; ty = P2.y != null ? P2.y : Math.min(-10, gy(tx, tz) + 10); } } }  // nothing to catch: follow the tide road
-  let dy = Math.atan2(tx - G.x, tz - G.z) - G.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; let ax = clamp(-dy * 3, -1, 1);
-  if (D.run && HAZ && HAZ.near) { const at = a => [G.x + Math.sin(G.yaw + a) * 16, G.z + Math.cos(G.yaw + a) * 16], c = at(0);  // a hazard ahead or at the target: turn to whichever side is clear
-    if (HAZ.near(c[0], c[1], 10) || HAZ.near(tx, tz, 8)) { const l = at(.7), r = at(-.7), lb = HAZ.near(l[0], l[1], 10), rb = HAZ.near(r[0], r[1], 10); if (!lb || !rb) ax = !lb ? -1 : 1; } }
-  return [ax, clamp((ty - G.y) * .4, -1, 1)];
+  // rings: come in along the ring's axis. Off the axis, aim at a point 25 m out on the near side first (aiming straight at the centre
+  // from the side only orbits the ring)
+  if (ring) { const nx = ring.nx, nz = ring.nz, ax0 = G.x - ring.x, az0 = G.z - ring.z, sa = ax0 * nx + az0 * nz, lat = Math.abs(ax0 * nz - az0 * nx);
+    // the side is kept per ring (it flips only once the swimmer is clearly round the other side), and the approach point must be open water:
+    // in a cave chamber the flip-flopping side, or a point inside the wall, pinned the assist in place
+    if (ring !== G.apR) G.apT = G.t; if (ring !== G.apR || sa * G.apS < -15) { G.apR = ring; G.apS = sa >= 0 ? 1 : -1; }
+    if (G.t - G.apT > 25) { ring.used = G.t + 30; G.apR = null; }  // 25 s on one ring without crossing it: give up on it for 30 s (nextRing skips it)
+    if (lat > ring.rad * (Math.abs(sa) > 6 ? .6 : 1)) { const k = Math.max(12, Math.min(25, Math.abs(sa) + 6)), open = sg => sdf(ring.x + nx * sg * k, ring.y, ring.z + nz * sg * k) > 2.5 && hardDist(ring.x + nx * sg * k, ring.y, ring.z + nz * sg * k) > 2;
+      const sg = open(G.apS) ? G.apS : open(-G.apS) ? -G.apS : 0; if (sg) { tx = ring.x + nx * sg * k; tz = ring.z + nz * sg * k; ty = ring.y; } } }
+  // a target inside the reef plateau (a cave ring or gallery fish) is reached through the notch and the galleries: the road's racing line
+  if (D.run && ROAD && ROAD.ahead && Math.hypot(tx - G.x, tz - G.z) > 25 && ty < topY(tx, tz) - 3) { const P2 = ROAD.ahead(G.x, G.z, 35); if (P2) { tx = P2.x; tz = P2.z; if (P2.y != null) ty = P2.y; } }
+  let dy = Math.atan2(tx - G.x, tz - G.z) - G.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; let ax = clamp(-dy * 3, -1, 1), ay = clamp((ty - G.y) * .4, -1, 1); if (ring && Math.abs(dy) > 1.6 && G.n > 8) ax = clamp(ax, -.55, .55);  // lining up behind: a wide turn, so the head never meets a long tail
+  if (D.run && HAZ && HAZ.near) { const at = a => [G.x + Math.sin(G.yaw + a) * 16, G.z + Math.cos(G.yaw + a) * 16], c = at(0);  // a hazard ahead (or at a fish target; rings sit over urchin beds by design): turn to the clear side
+    if (HAZ.near(c[0], c[1], 10) || (!ring && HAZ.near(tx, tz, 8))) { const l = at(.7), r = at(-.7), lb = HAZ.near(l[0], l[1], 10), rb = HAZ.near(r[0], r[1], 10); if (!lb || !rb) ax = !lb ? -1 : 1; } }
+  // stuck breaker (runs): less than 12 m of headway in 4 s (pinned under a cliff, in a corner) → 3 s of climbing along the road
+  if (D.run) { const S = G.ap || (G.ap = { t: 0, x: G.x, z: G.z, un: 0 }); S.t += 1 / 60;
+    if (S.t > 4) { if (Math.hypot(G.x - S.x, G.z - S.z) < 12) { S.un = 3; S.k = (S.k || 0) + 1; } S.t = 0; S.x = G.x; S.z = G.z; }  // S.k alternates the remedy
+    if (S.un > 0) { S.un -= 1 / 60; const P2 = ROAD && ROAD.ahead ? ROAD.ahead(G.x, G.z, 40) : null, inCave = G.y < topY(G.x, G.z) - 3;  // in a cave the way out is the gallery, not up into the roof
+      ay = inCave && P2 && P2.y != null ? clamp((P2.y - G.y) * .4, -1, 1) : 1; if (S.k % 2 === 0) { ax = 1; ay = inCave ? 0 : 1; } /* every other time: turn right round (a wall between us and the road ahead) */ else if (P2) { let d2 = Math.atan2(P2.x - G.x, P2.z - G.z) - G.yaw; d2 = ((d2 + Math.PI) % TAU + TAU) % TAU - Math.PI; ax = clamp(-d2 * 3, -1, 1); } } }
+  return [ax, ay];
 }
 
 // ------------------------------------------------------------------ HUD
@@ -1158,7 +1190,7 @@ const POP = []; for (let i = 0; i < 4; i++) { const e = document.createElement('
 let popI = 0;
 const PQ = []; let popGap = 0;
 function pop(t, c, big) { if (PQ.length < 4) PQ.push([t, c, big]); }
-function popShow(t, c, big) { const p = POP[popI++ % POP.length]; p.e.innerHTML = '<span></span>'; p.e.firstChild.textContent = t; p.e.style.color = c; p.e.style.fontSize = big ? '42px' : ''; p.t = 1.4; }
+function popShow(t, c, big) { const p = POP[popI++ % POP.length]; p.e.innerHTML = '<span></span>'; p.e.firstChild.textContent = t; p.e.style.color = c; p.e.style.fontSize = big ? '42px' : ''; p.t = 1.4; return p; }
 let lsKy = '', lsSe = -1, lsRg = -1, lsK = -1, lsS = -1, lsN = -1, lsV = -1, lsT = -1, lsSun = -1;
 const MB = document.createElement('canvas'); MB.width = MB.height = 256; const mbx = MB.getContext('2d'), mmc = $('#mmap').getContext('2d'); let MBS = 256 / (2 * (WR + 25)), MBX0 = -(WR + 25), MBZ0 = -(WR + 25), MBV = 0; const MAPK = 100 / 300;  // map shows ~300 m around the manta
 function drawMapBase() { if (D.free && A && A.hw) { const h = A.hw; MBS = 1 / h.c; MBX0 = h.ox; MBZ0 = h.oz; MBV = A.winVer; } else { MBS = 256 / (2 * (WR + 25)); MBX0 = MBZ0 = -(WR + 25); MBV = A ? A.winVer : 0; } const im = mbx.createImageData(256, 256), d = im.data; for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) { const x = MBX0 + i / MBS, z = MBZ0 + j / MBS, o = (j * 256 + i) * 4; if (!D.free && Math.hypot(x, z) > WR + 20) { d[o + 3] = 0; continue; }
@@ -1196,7 +1228,9 @@ function onLine(R) { // would the current heading carry you through this ring?
   if (!ST.free) { if (G.cave) return false; const o = ringOff(R); return Math.hypot(o[0], o[1]) < R.rad; }
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), den = fx * R.nx + fz * R.nz; if (Math.abs(den) < .2) return false; const t = ((R.x - G.x) * R.nx + (R.z - G.z) * R.nz) / den; if (t < 0 || t > 70) return false;
   const tt = t / Math.max(G.v, 1), px = G.x + fx * t - R.x, py = G.y + G.vy * tt - R.y, pz = G.z + fz * t - R.z; return Math.hypot(px, py, pz) < R.rad; }
-function nextRing() { let best = null, bd = 1e9; const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw); for (const R of RINGS) { if (R.gone || R.off || R.m === 3 || (R.grotto && !R.grotto.open) || R.used > G.t) continue; const dx = R.x - G.x, dz = R.z - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); const sc = d * (1.6 - f * .6); if (d > 8 && sc < bd) { bd = sc; best = R; } } return best; }
+function nextRing() { let best = null, bd = 1e9; const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), road = D.run && ROAD && ROAD.seg; for (const R of RINGS) { if (R.gone || R.off || R.m === 3 || (R.grotto && !R.grotto.open) || R.used > G.t) continue;
+    if (road && !R.last) { if (R.rs == null || R === RUN.wr) { const q = ROAD.seg(R.x, R.z); R.rs = q ? q.s : 0; } if (R.rs < RUN.s - 20) continue; }  // Tide Run: only rings ahead along the road (R.rs cached)
+    const dx = R.x - G.x, dz = R.z - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); const sc = d * (1.6 - f * .6); if (d > 8 && sc < bd) { bd = sc; best = R; } } return best; }
 const TG = { x: 0, y: 0, z: 0, l: '' }, tgt = (x, y, z, l) => { TG.x = x; TG.y = y; TG.z = z; TG.l = l; return TG; };
 // Tide Run: the Last light ring, else a fish string ahead (short tail), else a ring, else the tide road ahead
 function runTarget() { const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), want = G.n >= 10 || RUN.grace > 0 || (RUN.light < 25 && G.n >= 3);
