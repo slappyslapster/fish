@@ -117,3 +117,7 @@ var RUNMETA = {
   - any contract additions
   - how you checked it: `node --check`, the build, and any harness
 - Commit on your worktree branch with a clear message. Don't push. The overseer merges.
+
+## Verification rules (owner's direction)
+- Two verifiers report to the overseer: A (design feel and vibe) and B (mechanics). The overseer relays their findings to the workers.
+- **Cuts are negotiated.** A verifier that wants a feature cut can't cut it alone. It presents the other verifier with alternatives: at least 3, plus "cut" as one option, each with its experience, tell, cost, counter, reused systems and the goal it serves. The two verifiers settle on one option through the overseer. Until then, the feature stays in the build behind a switch.
