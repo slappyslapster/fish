@@ -99,11 +99,11 @@ function fallbackBeat(d) { const z = Math.floor(d / FCYC), r = d - z * FCYC; let
 
 // world content of the current dive
 const MAXW = 800, MAXT = 140, MAXL = 200, NR = 40, MAXJ = 40;
-const WF = new Float32Array(MAXW * 4), WS = new Float32Array(MAXW);  // wild fish: home xyz + phase, state (>0 = respawn timer)
+const WF = new Float32Array(MAXW * 4), WS = new Float32Array(MAXW), WGF = new Uint8Array(MAXW);  // WGF: Tide Run golden-shoal fish  // wild fish: home xyz + phase, state (>0 = respawn timer)
 let nW = 0;
 const SCH = [], RINGS = [], PRM = [], JEL = [], MESAS = [], GROT = [], KEYS = [], SPOTS = [], JFIELDS = []; let SHIPB = null, LMA = 0, LMB = 0; const MARKS = []; const CAVES = [];
 function prim(kind, x, y, z, b0, b1, b2, yaw) { const q = { k: kind, x, y, z, b0, b1, b2, yaw, c: Math.cos(yaw), s: Math.sin(yaw) }; PRM.push(q); return q; }
-function addFish(x, y, z) { if (nW >= MAXW) return; for (let k = 0; ; k++) { if (sdf(x, y, z) >= 1.3 && hardDist(x, y, z) >= 1) break; y += 1.5; if (k > 12 || y > -6) return; } WF[nW * 4] = x; WF[nW * 4 + 1] = y; WF[nW * 4 + 2] = z; WF[nW * 4 + 3] = rnd() * TAU; WS[nW] = 0; nW++; }
+function addFish(x, y, z) { if (nW >= MAXW) return; for (let k = 0; ; k++) { if (sdf(x, y, z) >= 1.3 && hardDist(x, y, z) >= 1) break; y += 1.5; if (k > 12 || y > -6) return; } WF[nW * 4] = x; WF[nW * 4 + 1] = y; WF[nW * 4 + 2] = z; WF[nW * 4 + 3] = rnd() * TAU; WS[nW] = 0; WGF[nW] = 0; nW++; }
 const LN = [0, 0, 0];
 // a ring must sit wholly in open water: below the surface and clear of rock, ground and props all the way round its rim
 const RSURF = -2.6; const ringExt = r => r * 1.05 + .2;  // outer edge of the drawn tube (radius + tube thickness)
@@ -189,7 +189,7 @@ function freeJellies(px, pz) { const ci = Math.floor(px / CELL), cj = Math.floor
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let f = 0; f < 2; f++) { const i = ci + a, j = cj + b; cellRng(i * 29 + 1 + f * 7, j * 31 + 7); if (rnd() > .55) continue; const x = (i + rr(.1, .9)) * CELL, z = (j + rr(.1, .9)) * CELL;
     if (ISL.some(I => Math.hypot(I[0] - x, I[1] - z) < I[2] * 1.1)) continue; const n = 4 + (rnd() * 4 | 0), r = rr(16, 30), J = [];
     for (let k = 0; k < n; k++) J.push({ cx: x, cy: D.floor + 12, cz: z, fy: 0, R: r * (.3 + .7 * rnd()), ph: rnd() * TAU, w: rr(.08, .2) * (rnd() < .5 ? -1 : 1), h: rr(-4, 6), x: 0, y: 0, z: 0, r: 1.5 }); F.push([Math.hypot(x - px, z - pz), J]); }
-  F.sort((a, b) => a[0] - b[0]); JEL.length = 0; for (const [, J] of F) for (const j of J) if (JEL.length < MAXJ) JEL.push(j); }
+  F.sort((a, b) => a[0] - b[0]); JEL.length = 0; const cap = D.run ? 24 : MAXJ; for (const [, J] of F) for (const j of J) if (JEL.length < cap) JEL.push(j); }  // runs leave 16 slots for hazards.js jelly blooms
 function islandAt(i, j) { cellRng(i * 17 + 9, j * 23 + 3); if (rnd() > .13) return null; const R = rr(110, 190), p = cellSpot(i, j, R * 1.3, R * .8); if (!p || Math.hypot(p.x, p.z) < 450) return null; return [p.x, p.z, R, rr(5, 18)]; }
 function findIsland(px, pz) { const ci = Math.floor(px / CELL), cj = Math.floor(pz / CELL), keep = SPOTS.slice(); let best = null, bd = 1e18;
   for (let r = 0; r <= 8 && !best; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) { if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue; SPOTS.length = 0; SPOTS.push({ x: 0, z: 0, r: 70 }, { x: FX.sx, z: FX.sz, r: 40 }, { x: FX.fx, z: FX.fz, r: 30 }); const I = islandAt(ci + a, cj + b); if (I) { const d = Math.hypot(I[0] - px, I[1] - pz); if (d < bd) { bd = d; best = I; } } }
@@ -418,7 +418,7 @@ function populate() {
 // is valid there; its collision grid only within ~120 m, so fish and rings are checked again at 110 m) and are dropped beyond ~330 m. That
 // keeps the fixed buffers (MAXW 800 fish, NR - 1 = 39 drawn rings) from filling up, without resetting what the player is swimming through.
 const CELLS = new Map(), RUNX = [];  // RUNX: items tied to no cell (starter line, golden shoals, Last light rings, the whale ring)
-let runSt = 0; const MAT_IN = 230, MAT_OUT = 330, SETTLE = 110;
+let runSt = 0; const RDBG = { ringOn: 0, ringRej: 0, ringGone: 0, ringCull: 0 }; const MAT_IN = 230, MAT_OUT = 330, SETTLE = 110;
 function runCells() { const ci = Math.floor(G.x / CELL), cj = Math.floor(G.z / CELL), keep = new Set();
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const i = ci + a, j = cj + b, k = i + ',' + j; keep.add(k); if (!CELLS.has(k)) CELLS.set(k, { i, j, items: cellItems(i, j) }); }
   for (const [k, c] of CELLS) if (!keep.has(k)) { for (const it of c.items) itemOff(it); CELLS.delete(k); }
@@ -426,7 +426,8 @@ function runCells() { const ci = Math.floor(G.x / CELL), cj = Math.floor(G.z / C
 function cellItems(i, j) { const L = [], inC = (x, z) => Math.floor(x / CELL) === i && Math.floor(z / CELL) === j, mid = pts => { let x = 0, z = 0; for (const p of pts) { x += p[0]; z += p[2]; } return [x / pts.length, z / pts.length]; };
   const rs0 = rs; cellRng(i * 41 + 13, j * 43 + 17);
   if (ROAD && ROAD.spots) { for (const q of ROAD.spots(i, j) || []) {
-      if (q.k === 'fish' && q.pts && q.pts.length) { const c = mid(q.pts); L.push({ k: 'fish', pts: q.pts, x: c[0], z: c[1], road: 1 }); }
+      if (q.k === 'fish' && q.pts && q.pts.length) { const c = mid(q.pts); L.push({ k: 'fish', pts: q.pts, x: c[0], z: c[1], road: 1, gold: q.gold ? 1 : 0 }); }
+      else if (q.k === 'whale') L.push({ k: 'whale', x: q.x, y: q.y, z: q.z, nx: q.nx, nz: q.nz });  // where the whale ring goes on the rest beat after a peak
       else if (q.k === 'ring') { const l = Math.hypot(q.nx || 0, q.nz || 0) || 1; L.push({ k: 'ring', x: q.x, y: q.y, z: q.z, nx: (q.nx || 0) / l, nz: (q.nz == null ? 1 : q.nz) / l, rad: q.rad || 5, m: q.m || 1, road: 1 }); }
       else if (q.k === 'haz') L.push({ k: 'haz', sp: q }); } }
   else { // fallback: fish strings (arcs, waves, rising humps) and white rings, kept off the generic set pieces by SPOTS
@@ -453,10 +454,10 @@ function ringFit(it) { const r0 = it.rad * MOD.ringRad;
   for (const f of [1, .85, .7]) { const rad = r0 * f, y0 = Math.min(it.y, RSURF - ringExt(rad) - .2); for (const dy of [0, 1.5, -1.5, 3, -3, 4.5, -4.5]) if (ringClear(it.x, y0 + dy, it.z, it.nx, it.nz, rad, it.lm ? .5 : 1.2)) return [y0 + dy, rad]; }
   return null; }
 function itemOn(it) { it.on = 1;
-  if (it.k === 'fish') { const P2 = fishPts(it); if (nW + P2.length > MAXW) { it.on = 0; return; } const i0 = nW; for (const p of P2) addFish(p[0], p[1], p[2]); const n = nW - i0; if (!n) { it.on = 0; it.used = 1; return; } it.sch = { x: it.x, z: it.z, i0, n, y: WF[i0 * 4 + 1] }; SCH.push(it.sch); return; }
-  if (RINGS.length >= NR - 1) { it.on = 0; return; } const f = ringFit(it); if (!f) { it.on = 0; it.used = 1; return; }
-  const R = { x: it.x, y: f[0], z: it.z, nx: it.nx, ny: 0, nz: it.nz, rad: f[1], m: it.m, it }; RINGS.push(R); it.R = R; }
-function fishCut(i0, n) { WF.copyWithin(i0 * 4, (i0 + n) * 4, nW * 4); WS.copyWithin(i0, i0 + n, nW); nW -= n; for (const S of SCH) if (S.i0 > i0) S.i0 -= n; }
+  if (it.k === 'fish') { const P2 = fishPts(it); if (nW + P2.length > MAXW) { it.on = 0; return; } const i0 = nW; for (const p of P2) addFish(p[0], p[1], p[2]); const n = nW - i0; if (!n) { it.on = 0; it.used = 1; return; } if (it.gold) WGF.fill(1, i0, nW); it.sch = { x: it.x, z: it.z, i0, n, y: WF[i0 * 4 + 1] }; SCH.push(it.sch); return; }
+  if (RINGS.length >= NR - 1) { it.on = 0; return; } const f = ringFit(it); if (!f) { it.on = 0; it.used = 1; it.rej = 1; RDBG.ringRej++; return; }  // rej: no clear spot (RDBG: debug counts)
+  const R = { x: it.x, y: f[0], z: it.z, nx: it.nx, ny: 0, nz: it.nz, rad: f[1], m: it.m, it }; RINGS.push(R); it.R = R; RDBG.ringOn++; }
+function fishCut(i0, n) { WF.copyWithin(i0 * 4, (i0 + n) * 4, nW * 4); WS.copyWithin(i0, i0 + n, nW); WGF.copyWithin(i0, i0 + n, nW); nW -= n; for (const S of SCH) if (S.i0 > i0) S.i0 -= n; }
 function itemOff(it) { if (!it.on) return; it.on = 0; it.settled = 0;
   if (it.sch) { fishCut(it.sch.i0, it.sch.n); const k = SCH.indexOf(it.sch); if (k >= 0) SCH.splice(k, 1); it.sch = null; }
   if (it.R) { const k = RINGS.indexOf(it.R); if (k >= 0) RINGS.splice(k, 1); if (RUN.wr === it.R) RUN.wr = null; it.R = null; } }
@@ -470,8 +471,8 @@ function runAdopt(i0, r0) { if (nW > i0) { const sch = { x: (WF[i0 * 4] + WF[(nW
   for (let r = r0; r < RINGS.length; r++) { const R = RINGS[r], it = { k: 'ring', once: 1, on: 1, settled: 1, R, x: R.x, z: R.z }; R.it = it; RUNX.push(it); } }
 function dropFarRing() { let k = -1, bd = -1; for (let r = 0; r < RINGS.length; r++) { const R = RINGS[r], d = Math.hypot(R.x - G.x, R.z - G.z); if (d > bd && !R.last && R !== RUN.wr) { bd = d; k = r; } } if (k < 0) return; const R = RINGS[k]; if (R.it) { itemOff(R.it); R.it.used = 1; } else RINGS.splice(k, 1); }
 function runStream(dt, force) { runSt -= dt; if (runSt > 0 && !force) return; runSt = .25;
-  for (let r = RINGS.length - 1; r >= 0; r--) { const R = RINGS[r]; if (R.gone && G.t - R.gone > 1.5) { RINGS.splice(r, 1); if (R.it) { R.it.on = 0; R.it.R = null; R.it.used = 1; } if (RUN.wr === R) RUN.wr = null; } }  // a used ring stays used for this run
-  const f = it => { if (it.k === 'haz' || it.used) return; const d = Math.hypot(it.x - G.x, it.z - G.z);
+  for (let r = RINGS.length - 1; r >= 0; r--) { const R = RINGS[r]; if (R.gone && G.t - R.gone > 1.5) { RDBG.ringGone++; RINGS.splice(r, 1); if (R.it) { R.it.on = 0; R.it.R = null; R.it.used = 1; } if (RUN.wr === R) RUN.wr = null; } }  // a used ring stays used for this run
+  const f = it => { if (it.k === 'haz' || it.k === 'whale' || it.used) return; const d = Math.hypot(it.x - G.x, it.z - G.z);
     if (!it.on) { if (d < MAT_IN && !it.once) itemOn(it); } else if (d > MAT_OUT) { itemOff(it); if (it.once) it.used = 1; } else if (!it.settled && d < SETTLE) settle(it); };
   for (const c of CELLS.values()) for (const it of c.items) f(it); for (const it of RUNX) f(it); for (let k = RUNX.length - 1; k >= 0; k--) if (RUNX[k].used) RUNX.splice(k, 1); }
 
@@ -660,7 +661,7 @@ function spikeDist(x, y, z) {
       if (e < dc) { dc = e; bx = cx; by = cy; bz = cz; br = r; } } }
   const av = 1.7 * br - 9; if (dc > 3.5 || av < 3) return 99;  // spikes only where there is at least 9 m of headroom left
   const ix = Math.floor(x / 2.6), iz = Math.floor(z / 2.6), hs = h3(ix, iz, 77), ccx = (ix + .5 + (h3(ix, iz, 5) - .5) * 1.1) * 2.6, ccz = (iz + .5 + (h3(ix, iz, 9) - .5) * 1.1) * 2.6;
-  const rad = (.35 + .6 * h3(ix, iz, 13)) * Math.max(1, br / 6), L = Math.min(br * (.3 + .55 * hs), av * .62), top = by + br * .85, bot = by - br * .85, q = Math.hypot(x - ccx, z - ccz), sh = A && A.hS ? A.hS(ccx, ccz, 1) : 0; let d = 99;
+  const rad = (.35 + .6 * h3(ix, iz, 13)) * Math.max(1, br / 6), L = Math.min(br * (.3 + .55 * hs), av * .62, D.run && ROAD && ROAD.spk ? ROAD.spk * br : 1e9), top = by + br * .85, bot = by - br * .85, q = Math.hypot(x - ccx, z - ccz), sh = A && A.hS ? A.hS(ccx, ccz, 1) : 0; let d = 99;
   if (hs > .4 && top + 1.6 < sh) { const tt = clamp((top - y) / L, 0, 1); d = Math.min(d, Math.max(q - rad * (1 - tt) - .05, y - top - 1.5, top - L - y) * .6); }
   if (hs < .65 && bot - 1.6 < sh) { const L2 = Math.min(L * .55, av * .38), tt = clamp((y - bot) / L2, 0, 1); d = Math.min(d, Math.max(q - rad * 1.25 * (1 - tt) - .05, bot - 1.5 - y, y - bot - L2) * .6); }
   return d;
@@ -763,8 +764,8 @@ function startYaw() { const a = runYaw(0, 0); if (a != null) return a; if (runYa
 function runSeg() { const q = ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null; return q && q.beat ? q : fallbackBeat(G.dist); }
 function startRun() { Object.assign(MOD, MOD0);
   Object.assign(RUN, { on: 1, light: LIGHT.start, lightMax: LIGHT.cap, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: PROG.best[RUNI] || 0, runs: PROG.runs || 0,
-    grace: 0, giftN: 0, giftAt: 0, rings: 0, first: PROG.runs ? 0 : 1, dusk: 0, gain: 0, gainT: 0, res: null, wr: null, pend: null, pendT: 0 });
-  for (const m of MNT) { m.dark = 0; m.wr = 0; m.on = 0; }
+    grace: 0, giftN: 0, giftAt: 0, rings: 0, first: PROG.runs ? 0 : 1, dusk: 0, gain: 0, gainT: 0, res: null, wr: null, pend: null, pendT: 0, seenB: {} });
+  for (const m of MNT) { m.dark = 0; m.wr = 0; m.on = 0; } G.goldN = 0;
   if (ROAD && ROAD.reset) ROAD.reset(DSEED); if (HAZ && HAZ.reset) HAZ.reset(); if (RUNMETA && RUNMETA.reset) RUNMETA.reset();  // RUNMETA applies shrine perks to RUN / MOD here
   RUN.shown = RUN.light; CELLS.clear(); RUNX.length = 0; freeJellies(G.x, G.z); runCells();  // jellies first: hazards.js re-inserts its own into the free JEL slots
   const q = runSeg(); RUN.beat = q.beat; RUN.biome = q.biome || 'open'; RUN.zone = Math.max(1, q.zone || 1); }
@@ -782,19 +783,23 @@ function runBeat(dt) { const q = runSeg(); RUN.s = q.s || 0; if (q.biome) RUN.bi
 // beat events (the sawtooth): a golden shoal where a build gives way to the first peak, the whale's gold ring in the calm after a peak,
 // and earned gifts are handed over when calm water starts, never right at a ring
 function onBeat(prev, b) { RE('beat', b); const peak = b === 'peakA' || b === 'peakB', rest = b === 'rest' || b === 'rest2';
-  pop((peak ? BIOMEN[RUN.biome] || BEATN[b] : BEATN[b]).toUpperCase(), peak ? '#ffc78a' : '#bfefff');
-  if (prev === 'build' && b === 'peakA') runShoal();
+  if (peak) pop((BIOMEN[RUN.biome] || BEATN[b]).toUpperCase(), '#ffc78a'); else if (!RUN.seenB[BEATN[b]]) { RUN.seenB[BEATN[b]] = 1; pop(BEATN[b].toUpperCase(), '#bfefff'); }  // calm/build banners once a run
+  if (prev === 'build' && b === 'peakA' && !(ROAD && ROAD.spots)) runShoal();  // the road places its own golden shoal
   if (rest && (prev === 'peakA' || prev === 'peakB')) runWhaleRing();
-  if (rest && RUNMETA && RUNMETA.wantOffer && RUNMETA.wantOffer()) RUN.giftAt = G.t + 1.2; }
-function runShoal() { const a = runYaw(); if (RINGS.length >= NR - 2) dropFarRing(); const i0 = nW, r0 = RINGS.length; if (starterRun(a != null ? a : G.yaw, 0, 30)) { runAdopt(i0, r0); pop('GOLDEN SHOAL AHEAD', '#ffd24a', 1); } }
+  if (rest && RUNMETA && RUNMETA.wantOffer && RUNMETA.wantOffer()) RUN.giftAt = G.t + 2.5; }  // settle into the calm first
+function runShoal() { const a = runYaw(); if (RINGS.length >= NR - 2) dropFarRing(); const i0 = nW, r0 = RINGS.length; if (starterRun(a != null ? a : G.yaw, 0, 30)) { WGF.fill(1, i0, nW); runAdopt(i0, r0); pop('GOLDEN SHOAL AHEAD', '#ffd24a', 1); } }
 function runWhaleRing() { const w = WHL[0], a = runYaw() != null ? runYaw() : G.yaw; whaleSpawn(w, true); w.x = G.x + Math.sin(a + .25) * 150; w.z = G.z + Math.cos(a + .25) * 150; w.h = a + Math.PI * .6; w.ty = clamp(G.y, -22, -10); w.y = w.ty; w.nx = 0;
+  { let M = null, bd = 500; for (const c of CELLS.values()) for (const it of c.items) { if (it.k !== 'whale' || it.used) continue; const dx = it.x - G.x, dz = it.z - G.z, d = Math.hypot(dx, dz); if (d < bd && dx * Math.sin(G.yaw) + dz * Math.cos(G.yaw) > 0) { bd = d; M = it; } }
+    if (M) { M.used = 1; w.x = M.x; w.z = M.z; w.h = Math.atan2(M.nx, M.nz); w.ty = M.y; w.y = M.y; } }  // the road's marker: the whale crosses the rest beat along the road
   if (RINGS.length >= NR - 1) dropFarRing(); const R = { x: w.x, y: w.y + 5.5, z: w.z, nx: Math.sin(w.h), ny: 0, nz: Math.cos(w.h), rad: 3.4 * MOD.ringRad, m: 2 }, it = { k: 'ring', once: 1, on: 1, settled: 1, R, x: R.x, z: R.z };
   R.it = it; RINGS.push(R); RUNX.push(it); RUN.wr = R; ringKeep(R, w.y + 5.5); pop('THE WHALE CARRIES A GOLD RING', '#ffd24a', 1); }
 function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== 'play') return; G.st = 'gift'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); curStyle();
   RUNMETA.offer(() => { RUN.giftN++; if (G.st === 'gift') { G.st = 'play'; G.idle = 0; lockPointer(); curStyle(); } }); }
 // every sim step of a run: beats, the whale ring, gifts, and the sun
 function runLight(dt) { RUN.t += dt; RUN.dist = G.dist; runBeat(dt); RUN.gainT = Math.max(0, RUN.gainT - dt);
-  if (RUN.giftAt && G.t >= RUN.giftAt) { RUN.giftAt = 0; runGift(); if (G.st !== 'play') return; }
+  if (RUN.giftAt && G.t >= RUN.giftAt) { // never with a ring just ahead; retry each second while the calm lasts (an unopened gift waits for the next one)
+    const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), ringAhead = RINGS.some(R => !R.gone && !R.off && Math.hypot(R.x - G.x, R.z - G.z) < 40 && (R.x - G.x) * fx + (R.z - G.z) * fz > 0);
+    if (RUN.beat !== 'rest' && RUN.beat !== 'rest2') RUN.giftAt = 0; else if (ringAhead) RUN.giftAt = G.t + 1; else { RUN.giftAt = 0; runGift(); if (G.st !== 'play') return; } }
   if (RUN.wr) { const R = RUN.wr, w = WHL[0]; if (!R.gone) { if (!w.on) { if (R.it) { itemOff(R.it); R.it.used = 1; } RUN.wr = null; } else { R.x = w.x; R.z = w.z; R.nx = Math.sin(w.h); R.nz = Math.cos(w.h); ringKeep(R, w.y + 5.5); if (R.it) { R.it.x = R.x; R.it.z = R.z; } } } }
   if (RUN.grace > 0) { if (RUN.light > 0) RUN.grace = 0; else { RUN.grace -= dt; if (RUN.grace <= 0) return runOver('light'); } }
   else if (!(RUN.first && !RUN.cashN && RUN.t < LIGHT.hold)) {  // run 1 ever: the sun holds until the first cash-in or LIGHT.hold s
@@ -840,8 +845,9 @@ const fmt = s => { s = Math.max(0, Math.ceil(s)); return ((s / 60) | 0) + ':' + 
 
 // ------------------------------------------------------------------ tutorial hints (event driven, first dive or first time)
 let hintT = 0, tut = 0;
-let hintEnd = 0, hintLast = -1e9; function hint(t, d, force) { const h = $('#hint'); if (!t) { h.style.opacity = 0; hintT = 0; return; }
-  if (D && D.run && G.st === 'play' && !force) { if (performance.now() - hintLast < 6000) return; } hintLast = performance.now(); h.textContent = t; h.style.opacity = 1; hintT = d; hintEnd = performance.now() + d * 1000; }
+// returns true when the hint was shown, false when the Tide Run rate limit (one per 6 s) dropped it, so callers can retry
+let hintEnd = 0, hintLast = -1e9; function hint(t, d, force) { const h = $('#hint'); if (!t) { h.style.opacity = 0; hintT = 0; return true; }
+  if (D && D.run && G.st === 'play' && !force) { if (performance.now() - hintLast < 6000) return false; } hintLast = performance.now(); h.textContent = t; h.style.opacity = 1; hintT = d; hintEnd = performance.now() + d * 1000; return true; }
 function tutStart() { tut = G.di === 0 && !PROG.tutDone ? 1 : 64 | 128 | 256 | 5; if (G.di === 0) { PROG.tutDone = 1; saveProg(); }
   if ((tut & 63) === 1) hint((TOUCH ? (ST.tc === 1 ? 'Use the stick on the left to steer.' : 'Drag anywhere to steer.') : ST.mc ? 'Click, then steer with the mouse or WASD.' : 'Point the mouse where you want to swim, or use WASD.') + (G.starter ? ' Follow the glowing fish into the gold ring ahead!' : ' Swim into the glowing fish.'), 7);
   else if (G.di === 1) { hint('First pearl at ' + D.T[0] + '. ' + (ST.ft ? 'Tap' : 'Hold') + ' HOVER (' + (TOUCH ? 'button' : 'Space') + ') for tight turns.', 6); $('#bflare').classList.add('pulse'); setTimeout(() => $('#bflare').classList.remove('pulse'), 8000); }
@@ -973,13 +979,14 @@ function cut(k, why) { // fish k..n-1 scatter; lost keys swim back home
   if (k >= G.n) return; if (shellBlock()) return; if (D.run && MOD.cutHalf) k += (G.n - k) >> 1; onCut(); RE('cut', G.n - k); if (keyIn(0) >= k || keyIn(1) >= k || keyIn(2) >= k) pop('KEY LOST: it swam home', '#ffb0b0');
   loseKeys(k); const v = G.v, fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
   for (let i = k; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], fx * v * .35 + (Math.random() - .5) * 6, (Math.random() - .3) * 3, fz * v * .35 + (Math.random() - .5) * 6, 0); }
-  const lost = G.n - k; G.n = k; G.cuts++; G.cutEv++; G.cutCd = .8; if (G.streak) setTimeout(() => pop('streak lost', '#ff9ce8'), 350); G.streak = 0; SFX.cut(); G.hurtT = .45; pop('✂ TAIL CUT  −' + lost + (G.streak ? '' : ''), '#ff9ce8', 1); tutEvent('cut');
+  const lost = G.n - k; G.n = k; G.goldN = Math.min(G.goldN || 0, k); G.cuts++; G.cutEv++; G.cutCd = .8; if (G.streak) setTimeout(() => pop('streak lost', '#ff9ce8'), 350); G.streak = 0; SFX.cut(); G.hurtT = .45; pop('✂ TAIL CUT  −' + lost + (G.streak ? '' : ''), '#ff9ce8', 1); tutEvent('cut');
 }
 function cashIn(m) {
   const n = G.n; if (n === 0) { SFX.empty(); return; }
   loseKeys(0);
   const dash = SWI === 2 && G.dashWin, dm = dash ? 1.5 : 1;  // Sailfin: a ring passed during a Dash pays x1.5 (x3 on gold)
-  const sm = 1 + .5 * Math.min(G.streak, stkCap()), val = Math.round(n * (n + 1) / 2 * m * dm * sm * zm()); G.score += val; G.streak++; G.cash++; G.biggest = Math.max(G.biggest, n);  // zm: Tide Run zone multiplier (1 elsewhere)
+  const ng = D.run ? n + Math.min(G.goldN || 0, n) : n; G.goldN = 0;  // golden-shoal fish count double in the payout
+  const sm = 1 + .5 * Math.min(G.streak, stkCap()), val = Math.round(ng * (ng + 1) / 2 * m * dm * sm * zm()); G.score += val; G.streak++; G.cash++; G.biggest = Math.max(G.biggest, n);  // zm: Tide Run zone multiplier (1 elsewhere)
   for (let i = 0; i < n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], (Math.random() - .5) * 4, 2 + Math.random() * 3, (Math.random() - .5) * 4, 1); }
   G.n = 0; SFX.cash(n, m); if (D.run) pop('+' + val + (m > 1 ? '  ×' + m : dash ? '  DASH' : sm > 1 ? '  streak' : ''), m > 1 ? '#ffd24a' : '#fff1b8');  // runs: the total, multipliers folded in, at most one tag
   else pop('+' + val + (m * dm > 1 ? '  ×' + m * dm : '') + (dash ? ' DASH' : '') + (sm > 1 ? '  streak ×' + sm : ''), m > 1 ? '#ffd24a' : '#fff1b8'); onCash(n, val, m, dash); tutEvent(G.streak >= 2 ? 'streak' : 'cash');
@@ -1105,7 +1112,7 @@ function after(dt, px, py, pz) {
   const cr = 3.3 * (D.run ? MOD.catchR : 1);
   for (let i = 0; i < nW; i++) { if (WS[i] > 0) { WS[i] -= dt; if (WS[i] <= 0) { const o = i * 4; if (G.bonusOn || Math.hypot(WF[o] - G.x, WF[o + 2] - G.z) < 30) WS[i] = 1; } continue; }  // no respawns once every ring is used
     const o = i * 4, dx = WF[o] - G.x, dy = WF[o + 1] - G.y, dz = WF[o + 2] - G.z; if (Math.abs(dx) > cr + .1 || Math.abs(dz) > cr + .1) continue; if (D.run && HAZ && HAZ.hidesFish && HAZ.hidesFish(WF[o], WF[o + 1], WF[o + 2])) continue;
-    if (dx * dx + dz * dz + dy * dy * .5 < cr * cr && G.n < MAXT) { const t = G.n * 3; TF[t] = WF[o]; TF[t + 1] = WF[o + 1]; TF[t + 2] = WF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.biggest = Math.max(G.biggest, G.n); WS[i] = 32; SFX.join(G.n); onFish(); RE('fish'); tutEvent('join'); } }
+    if (dx * dx + dz * dz + dy * dy * .5 < cr * cr && G.n < MAXT) { const t = G.n * 3; TF[t] = WF[o]; TF[t + 1] = WF[o + 1]; TF[t + 2] = WF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.biggest = Math.max(G.biggest, G.n); WS[i] = 32; if (WGF[i]) G.goldN = (G.goldN || 0) + 1; SFX.join(G.n); onFish(); RE('fish'); tutEvent('join'); } }
   looseTick(dt);
   // rings: crossing the ring plane inside its radius cashes in
   for (let r = 0; r < RINGS.length; r++) { const R = RINGS[r]; if (R.gone || R.off) continue; const s0 = (px - R.x) * R.nx + (pz - R.z) * R.nz, s1 = (G.x - R.x) * R.nx + (G.z - R.z) * R.nz;
@@ -1130,9 +1137,13 @@ function looseTick(dt) { const lw = 2.5 * lwin(), cat = G.st === 'play';
 function autopilot(ringN) {  // ?auto: follows fish strings, hops to the next string ahead, and takes a long tail through a ring
   let tx = G.x + Math.sin(G.yaw) * 20, ty = gy(G.x, G.z) + 10, tz = G.z + Math.cos(G.yaw) * 20, best = 1e9; if (Math.hypot(G.x, G.z) > WR - 40) { tx = 0; tz = 0; }
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw), R = (G.n >= (ringN || +Q.get('autoring') || 16) || (D.run && (RUN.light < 25 || RUN.grace > 0) && G.n >= 3)) && (!D.free || D.run) ? nextRing() : null;  // ?autoring=N: tail length the autopilot cashes in at
+  // Tide Run with the road: fish behind (along the road) are ignored, and a long tail or a stray far off the road heads down the road,
+  // where the rings are; otherwise the swimmer circles the respawning fish near the start for ever
+  const rd = D.run && ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null, rdx = rd && rd.dir ? rd.dir[0] : 0, rdz = rd && rd.dir ? rd.dir[1] : 0, P0 = rd && ROAD && ROAD.ahead && (rd.d > 80 || (R && G.n >= (ringN || 16))) ? ROAD.ahead(G.x, G.z, 60) : null;
   if (R && Math.hypot(R.x - G.x, R.z - G.z) < 140) { tx = R.x; ty = R.y; tz = R.z; }
-  else { for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, f = dx * fx + dz * fz; if (f < 3 || f > 22) continue; const d = dx * dx + dz * dz; if (d < best) { best = d; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
-    if (best > 1e8) for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / Math.max(d, 1); if (d > 110 || f < .35) continue; const sc = d * (1.6 - f); if (sc < best) { best = sc; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
+  else if (P0) { tx = P0.x; tz = P0.z; ty = P0.y != null ? P0.y : Math.min(-10, gy(tx, tz) + 10); }
+  else { for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, f = dx * fx + dz * fz; if (f < 3 || f > 22 || dx * rdx + dz * rdz < -5) continue; const d = dx * dx + dz * dz; if (d < best) { best = d; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
+    if (best > 1e8) for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / Math.max(d, 1); if (d > 110 || f < .35 || dx * rdx + dz * rdz < -5) continue; const sc = d * (1.6 - f); if (sc < best) { best = sc; tx = WF[o]; ty = WF[o + 1]; tz = WF[o + 2]; } }
     if (best > 1e8 && D.run && ROAD && ROAD.ahead) { const P2 = ROAD.ahead(G.x, G.z, 60); if (P2) { tx = P2.x; tz = P2.z; ty = P2.y != null ? P2.y : Math.min(-10, gy(tx, tz) + 10); } } }  // nothing to catch: follow the tide road
   let dy = Math.atan2(tx - G.x, tz - G.z) - G.yaw; dy = ((dy + Math.PI) % TAU + TAU) % TAU - Math.PI; let ax = clamp(-dy * 3, -1, 1);
   if (D.run && HAZ && HAZ.near) { const at = a => [G.x + Math.sin(G.yaw + a) * 16, G.z + Math.cos(G.yaw + a) * 16], c = at(0);  // a hazard ahead or at the target: turn to whichever side is clear
@@ -1229,7 +1240,7 @@ function updHud(force) {
   let li = 0; const LP = [];
   for (let r = 0; r < RINGS.length && li < LBL.length; r++) { if (RINGS[r].gone || RINGS[r].off) continue; const R = RINGS[r], dx = R.x - cam.p[0], dy = R.y + R.rad + 1.2 - cam.p[1], dz = R.z - cam.p[2], cz = dx * F0 + dy * F1 + dz * F2;
     if (cz < 2 || cz > 110) continue; const cx = dx * R0 + dz * R2, cy = dx * U0 + dy * U1 + dz * U2, sx = (cx / cz / tx * .5 + .5) * W, sy = (.5 - cy / cz / ty * .5) * H;
-    const val = Math.round(G.n * (G.n + 1) / 2 * R.m * (1 + .5 * Math.min(G.streak, stkCap())) * zm()); if (!val || sx < -50 || sx > W + 50 || sy < -20 || sy > H || blocked(R.x, R.y, R.z)) continue; const e = LBL[li++];
+    const ng = D.run ? G.n + Math.min(G.goldN || 0, G.n) : G.n, val = Math.round(ng * (ng + 1) / 2 * R.m * (1 + .5 * Math.min(G.streak, stkCap())) * zm()); if (!val || sx < -50 || sx > W + 50 || sy < -20 || sy > H || blocked(R.x, R.y, R.z)) continue; const e = LBL[li++];
     R.on = onLine(R); let hintA = ''; if (!ST.free && !R.on && !G.cave) { const o = ringOff(R); if (Math.abs(o[1]) > R.rad * .7) hintA = o[1] > 0 ? '▲ ' : '▼ '; if (Math.abs(o[0]) > R.rad * .7) hintA += o[0] > 0 ? '◀ ' : '▶ '; }
     const txt = (R.on ? '✓ ' : hintA) + ('+' + val) + (R.m > 1 ? ' ×' + R.m : ''); if (e.textContent !== txt) e.textContent = txt; e.style.display = 'block'; let lx = clamp(sx, 70, W - 70), ly = clamp(sy, 110, H); for (const q of LP) if (Math.abs(q[0] - lx) < 90 && Math.abs(q[1] - ly) < 24) ly = q[1] - 26; LP.push([lx, ly]); e.style.transform = `translate(${Math.round(lx)}px,${Math.round(ly)}px) translate(-50%,-100%)`; e.style.color = R.m === 4 ? '#7fffe0' : R.m === 3 ? '#e2a6ff' : R.m === 2 ? '#ffd24a' : '#fff'; }
   for (; li < LBL.length; li++) if (LBL[li].style.display !== 'none') LBL[li].style.display = 'none';
@@ -1260,7 +1271,7 @@ function runHud(force) { const best = RUN.best || 0;
   const chip = (RUNMETA && RUNMETA.pending && RUNMETA.pending() > 0 ? '<b class=gft>' + IC.star + 'GIFT READY</b>' : '')  // earned at a cash-in, handed over when calm water starts
      + (!RUN.first && RUNMETA && RUNMETA.hudHTML ? RUNMETA.hudHTML() || '' : ''), gs = RUN.gainT > 0 ? '+' + Math.round(RUN.gain) + ' s' : '';
   const key = [Math.round(RUN.shown * 4), RUN.zone, Math.ceil(RUN.light), Math.ceil(RUN.grace), gs, Math.round(G.dist / 10), G.score > best, chip].join('|'); if (key === lsRun && !force) return; lsRun = key;
-  mtx.textContent = (RUN.zone > 1 ? '×' + zm() + ' · ' : '') + 'zone ' + RUN.zone + ' · ' + (best ? (G.score > best ? 'new best!' : 'best ' + best) : 'first run');
+  mtx.textContent = (RUN.zone > 1 ? '×' + zm() + ' · zone ' + RUN.zone + ' · ' : '') + (best ? (G.score > best ? 'new best!' : 'best ' + best) : 'first run');  // no zone until zone 2
   const f = clamp(RUN.shown / RUN.lightMax, 0, 1), a = Math.PI * .5 * f; sund.setAttribute('cx', (60 - Math.cos(a) * 52).toFixed(1)); sund.setAttribute('cy', (38 - Math.sin(a) * 30).toFixed(1));
   sund.setAttribute('fill', RUN.light < LIGHT.duskAt ? '#c78aff' : f < .3 ? '#ff8a5a' : '#ffd27a');
   tmr.textContent = RUN.grace > 0 ? 'LAST LIGHT ' + Math.ceil(RUN.grace) : fmt(RUN.light); tmr.style.color = RUN.grace > 0 ? '#ffb86a' : RUN.light < LIGHT.duskAt ? '#d9a0ff' : '';
@@ -1386,7 +1397,7 @@ function fillEnt() {
     for (let i = 0; i < nW; i++) { if (WS[i] > 0) continue; const o = i * 4, ph = WF[o + 3] + G.wt * 1.3, dx = WF[o] - G.x, dz = WF[o + 2] - G.z, t = dx * fx + dz * fz; if (hid && hid(WF[o], WF[o + 1], WF[o + 2])) continue;
       let hi = 0; if (G.st === 'play' && t > 0 && t < 30) { if (!ST.free) { lane(WF[o], WF[o + 2], LN); const lw = LN[0] - G.tw, ly = WF[o + 1] - G.ty; if (lw * lw + ly * ly * .5 < 3.1 * 3.1) hi = .5; } else { const lx = dx - fx * t, lz = dz - fz * t, ly = WF[o + 1] - (G.y + tvy * t); if (lx * lx + lz * lz + ly * ly * .5 < 3.1 * 3.1) hi = .5; } }
       const bo = mb && Math.abs(dx) < 160 && Math.abs(dz) < 160 ? mb(WF[o], WF[o + 1], WF[o + 2]) || 0 : 0; if (bo > .3) hi = .5;
-      put(WF[o] + Math.sin(ph) * .3, WF[o + 1] + Math.sin(ph * 1.7) * .25, WF[o + 2] + Math.cos(ph) * .3, (hi ? .56 : .46) * (1 + .6 * bo), Math.cos(ph), 0, -Math.sin(ph), 1 + hi); }
+      put(WF[o] + Math.sin(ph) * .3, WF[o + 1] + Math.sin(ph * 1.7) * .25, WF[o + 2] + Math.cos(ph) * .3, (hi ? .56 : .46) * (1 + .6 * bo) * (WGF[i] ? 1.15 : 1), Math.cos(ph), 0, -Math.sin(ph), WGF[i] ? 1.5 : 1 + hi); }  // gold fish use the fsFi gold variant
     for (const gt of GROT) { const a = gt.pts[0], m = gt.pts[1];
       const mk = gt.cave ? gt.pts[1] : a, my2 = gt.cave ? mk[1] : a[1] + 5;
       if (gt.open && !gt.cave) put(mk[0], my2, mk[2], .9, 0, 0, 1, 4);  // cave secrets get no beacon: the pearl itself is the marker
@@ -1425,7 +1436,7 @@ window.__GAME = {
     window.gameState = () => ({ state: G.st, dive: G.di + 1, diveName: D.n, score: G.score, pearlsAt: D.T, pearls: G.pearls, tail: G.n, speed: +G.v.toFixed(1), flare: !!G.flare, timeLeft: +(DIVE_T - G.t).toFixed(1),
       cashIns: G.cash, cuts: G.cuts, streak: G.streak, grazes: G.grazes, longestTail: G.biggest, looseFish: nL, keys: [0, 1, 2].filter(t => keyIn(t) >= 0).map(t => KEYN[t]), secrets: G.secrets + '/' + GROT.length, pos: [+G.x.toFixed(1), +G.y.toFixed(1), +G.z.toFixed(1)], gameSpeed: SPEED,
       run: D.run ? { on: RUN.on, light: +RUN.light.toFixed(1), lightMax: RUN.lightMax, zone: RUN.zone, beat: RUN.beat, biome: RUN.biome, dist: Math.round(G.dist), s: Math.round(RUN.s), t: +RUN.t.toFixed(1), gifts: RUN.giftN, giftReady: RUNMETA && RUNMETA.pending ? RUNMETA.pending() : 0, second: RUN.second, grace: +RUN.grace.toFixed(1), cashN: RUN.cashN, cause: RUN.cause, best: RUN.best, runs: PROG.runs || 0, fish: nW, rings: RINGS.length, sch: SCH.length, items: RUNX.length + [...CELLS.values()].reduce((a, c) => a + c.items.length, 0), noLightLoss: NOLL } : null });
-    window.__ready = 1; if (Q.has('debug')) window.__dbg = { G, DIVES, RINGS, PRM, JEL, CAVES, CSYS, startDive, sdf, hardDist, gy, GROT, KEYS, WHL, MG, MNT, mantaSpawn, whaleSpawn, SCH, WF, WS, get nW() { return nW; }, nextRing, get META() { return META; }, get SWI() { return SWI; }, metaSave, DE, achGive, get A() { return A; }, RUN, MOD, CELLS, RUNX, startRun, runOver, runStream, LIGHT,
+    window.__ready = 1; if (Q.has('debug')) window.__dbg = { G, DIVES, RINGS, PRM, JEL, CAVES, CSYS, startDive, sdf, hardDist, gy, GROT, KEYS, WHL, MG, MNT, mantaSpawn, whaleSpawn, SCH, WF, WS, get nW() { return nW; }, nextRing, get META() { return META; }, get SWI() { return SWI; }, metaSave, DE, achGive, get A() { return A; }, RUN, MOD, CELLS, RUNX, startRun, runOver, runStream, LIGHT, RDBG, roadSeg: (x, z) => ROAD && ROAD.seg ? ROAD.seg(x, z) : null,
       tailPose(n, bend) { const sy = Math.sin(G.yaw), cy = Math.cos(G.yaw); for (let i = 0; i < n; i++) { const d = 2.4 + i * 1.55, b = bend * Math.sin(d * .06) * d * .35; TF[i * 3] = G.x - sy * d + cy * b; TF[i * 3 + 1] = G.y + .9 * Math.sin(d * .11) - d * .03; TF[i * 3 + 2] = G.z - cy * d - sy * b; TT[i] = 0; TJ[i] = -99; } G.n = n; } };  // promo captures
   },
   frame(dt, c) {
@@ -1460,7 +1471,6 @@ window.__GAME = {
     if (PHOTO) { PHOTO.a += dt * .05; const f = D.floor, tx = PHOTO.x, ty = f + 10, tz = PHOTO.z, r = PHOTO.r; cam.p[0] = tx + Math.cos(PHOTO.a) * r; cam.p[2] = tz + Math.sin(PHOTO.a) * r; cam.p[1] = Math.min(-9, Math.max(gy(cam.p[0], cam.p[2]) + 4, f + 22));
       const lx = tx - cam.p[0], ly = ty - cam.p[1], lz = tz - cam.p[2]; cam.yaw = Math.atan2(lx, lz); cam.pitch = Math.atan2(ly, Math.hypot(lx, lz)); }
     c.p[0] = cam.p[0]; c.p[1] = cam.p[1]; c.p[2] = cam.p[2]; c.yaw = cam.yaw; c.pitch = cam.pitch;
-    if (D.run && G.st === 'play' && HAZ && HAZ.duskK) { const k = HAZ.duskK() || 0; if (k > .05) { c.p[1] += Math.sin(G.wt * 31) * .12 * k; c.yaw += Math.sin(G.wt * 23) * .004 * k; } }  // the Dusk Front rumbles
     musicTick(dt); fillEnt(); A.dev.queue.writeBuffer(entB, 0, ENT);
     return G.wt;
   },
