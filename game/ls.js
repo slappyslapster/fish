@@ -83,7 +83,7 @@ var MOD = { catchR: 1, lightPerCash: 1, drain: 1, ringMag: 1, ringRad: 1, streak
 const MOD0 = Object.assign({}, MOD);  // the defaults, restored at every run start
 // Riptide (Canyon Rush). rushV(s) is the speed envelope the canyon is built for (road.js calls it at build time); the swimmer's real
 // speed rises in +1 m/s gears at each Opening and never exceeds it. m: metres down the canyon (best reached this run), tier per tierLen m
-var RUSH = { k: .004, capAdd: 12, tierLen: 600, m: 0, tier: 0, best: 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, dir: [0, 1], bestTold: 0 };
+var RUSH = { guardCap: 12, rearm: 12, shedMin: 8, shedAllTier: 2, idleH: 0, idleV: .7, catchGap: .3, looseLock: 1.2, pull: 0, hitT: [], lastCatch: -9, k: .004, capAdd: 12, tierLen: 600, m: 0, tier: 0, best: 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, dir: [0, 1], bestTold: 0 };
 function rushSp() { return Math.min(swim().base + RUSH.gear, rushV(RUSH.m)); }  // the swimmer's speed in gears, never above the envelope
 function rushV(s) { const b = swim().base; return Math.min(b + RUSH.capAdd, b + RUSH.k * Math.max(0, s)); }
 // the seed per mode: Riptide has its own canyon of the day
@@ -780,7 +780,7 @@ function startRun() { Object.assign(MOD, MOD0);
   Object.assign(RUN, { on: 1, light: LIGHT.start, lightMax: LIGHT.cap, zone: 1, beat: 'rest', biome: 'open', dist: 0, s: 0, t: 0, gifts: [], second: 0, cashN: 0, cause: '', best: PROG.best[RUNI] || 0, runs: PROG.runs || 0,
     grace: 0, giftN: 0, giftAt: 0, rings: 0, first: PROG.runs ? 0 : 1, dusk: 0, gain: 0, gainT: 0, res: null, wr: null, pend: null, pendT: 0, seenB: {}, banT: {}, tl: {}, hq: [], sinkTold: 0, cutT: -9, cutSum: 0, cutPop: null, cutSfx: -9 });
   for (const m of MNT) { m.dark = 0; m.wr = 0; m.on = 0; } G.goldN = 0; G.ap = null;
-  if (D.rush) Object.assign(RUSH, { m: 0, tier: 0, best: PROG.rushBest || 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, bestTold: 0 });
+  if (D.rush) Object.assign(RUSH, { hitId: -1, clear: 1, bare: 0, pull: 0, hitT: [], lastCatch: -9, m: 0, tier: 0, best: PROG.rushBest || 0, hits: 0, gear: 0, bonus: 0, rings: 0, fish: 0, grace: 0, told: {}, res: null, bestTold: 0 });
   roadReset(D); if (HAZ && HAZ.reset) HAZ.reset(); if (!D.rush && RUNMETA && RUNMETA.reset) RUNMETA.reset();  // RUNMETA applies shrine perks to RUN / MOD here (no gifts or objectives in Riptide)
   RUN.shown = RUN.light; CELLS.clear(); RUNX.length = 0; freeJellies(G.x, G.z); runCells();  // jellies first: hazards.js re-inserts its own into the free JEL slots
   const q = runSeg(); RUN.beat = q.beat; RUN.biome = q.biome || 'open'; RUN.zone = Math.max(1, q.zone || 1); }
@@ -848,7 +848,7 @@ function runBank(cause) { if (D.rush) return rushBank(cause); if (!RUN.on) retur
   const rank = G.score > 0 ? hsAdd(RUNI, hsEntry({ s: G.score, m: Math.round(G.dist), z: RUN.zone })) : 0; metaSave(); metaUI(); DE('score', G.score);
   const t = RUN.t; beacon('run_end', t < 60 ? '<1m' : t < 180 ? '1-3' : t < 360 ? '3-6' : t < 600 ? '6-10' : '10+');
   RUN.res = { sd, fb, rank, prev, nb: G.score > prev && G.score > 0 }; RUN.best = PROG.best[RUNI]; RUN.runs = PROG.runs; }
-function runOver(cause) { if (G.st !== 'play') return; const miss = runMiss(); RUN.light = 0; RUN.grace = 0; runBank(cause);
+function runOver(cause) { if (G.st !== 'play') return; if (D.rush) return rushOver(cause); const miss = runMiss(); RUN.light = 0; RUN.grace = 0; runBank(cause);
   G.st = 'runover'; if (document.exitPointerLock && A && document.pointerLockElement === A.cv) document.exitPointerLock(); curStyle(); hint('', 0); SFX.lose();
   // the sun has set: the shoal drifts up to the whale (the cash-in flyers) while the sea keeps moving behind the overlay
   if (!WHL[0].on) { whaleSpawn(WHL[0], true); whalesFree(0); } for (let i = 0; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], (Math.random() - .5) * 3, 1.5 + Math.random() * 2, (Math.random() - .5) * 3, 1); } loseKeys(0); G.n = 0;
@@ -863,7 +863,8 @@ function runOver(cause) { if (G.st !== 'play') return; const miss = runMiss(); R
 // ------------------------------------------------------------------ Riptide (Canyon Rush): forward only, faster in gears, the shoal guards you
 function rushDir() { const q = ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null; if (q && q.dir) { RUSH.dir = q.dir; return q.dir; } const a = startYaw(); return RUSH.dir = [Math.sin(a), Math.cos(a)]; }
 const RBEAT = { run: '', squeeze: 'THE SQUEEZE', opening: 'OPEN WATER', cave: 'INTO THE CAVE' };
-function rushTick(dt) { RUN.t += dt; RUN.dist = G.dist; const q = ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null, s = q && q.s != null ? q.s : G.dist; RUN.s = s;
+// bare: the last hit took the whole shoal; RUSH.rearm fish guard you again
+function rushTick(dt) { RUN.t += dt; if (RUSH.bare && G.n >= RUSH.rearm) RUSH.bare = 0; RUN.dist = G.dist; const q = ROAD && ROAD.seg ? ROAD.seg(G.x, G.z) : null, s = q && q.s != null ? q.s : G.dist; RUN.s = s;
   RUSH.m = Math.max(RUSH.m, s); RUSH.grace = Math.max(0, RUSH.grace - dt);
   while (RUN.hq.length && G.t - RUN.hq[0][2] > 20) RUN.hq.shift(); if (RUN.hq.length && hint(RUN.hq[0][0], RUN.hq[0][1])) RUN.hq.shift();
   const b = q && q.beat ? q.beat : fallbackBeat(G.dist).beat === 'rest' ? 'opening' : 'run';
@@ -876,10 +877,13 @@ function rushTick(dt) { RUN.t += dt; RUN.dist = G.dist; const q = ROAD && ROAD.s
   G.score = Math.floor(RUSH.m) + RUSH.bonus; }
 // a hard hit (also called by hazards.js for a sandfall pour): sheds half the shoal (at least 5); with no shoal left the run ends. 1.5 s of
 // grace after any hit; nothing ends a run in its first 15 s. Returns true when the run ended
-function rushHit(type) { if (!D.rush || !RUN.on || G.st !== 'play' || RUSH.grace > 0) return false; RUSH.grace = 1.5; RUSH.hits++;
-  if (G.n > 0) { const keep = G.n - Math.min(G.n, Math.max(5, Math.ceil(G.n / 2))); cut(keep, 'hard'); if (!RUSH.told.hit) { RUSH.told.hit = 1; runHint('Your shoal is gone! Catch fish to rebuild it.', 5); } return false; }
+function rushHit(type) { if (!D.rush || !RUN.on || G.st !== 'play' || RUSH.grace > 0) return false; RUSH.grace = 1.5; RUSH.hits++; RUSH.pull = .8;
+  RUSH.hitT = RUSH.hitT.filter(t => RUN.t - t < 6); RUSH.hitT.push(RUN.t);
+  if (RUSH.hitT.length >= 3 && G.n < 5 && RUN.t >= 15) { rushOver(type || 'crash'); return true; }  // pinned: three hits in 6 s with a thin shoal
+  if (G.n >= 5 && !RUSH.bare) { const g = Math.min(G.n, RUSH.guardCap), keep = RUSH.tier >= RUSH.shedAllTier ? 0 : Math.max(0, g - Math.max(RUSH.shedMin, Math.ceil(g / 2))); cut(keep, 'hard'); if (!G.n) RUSH.bare = 1; if (!RUSH.told.hit) { RUSH.told.hit = 1; runHint('Your shoal is gone! Catch fish to rebuild it.', 5); } return false; }  // only the first guardCap fish guard you
+  if (G.n > 0 && !RUSH.bare) { cut(0, 'hard'); RUSH.bare = 1; return false; }  // a thin shoal (under 5) is shed whole; the next hit ends the run
   if (SWI === 1 && G.shellCd <= 0) { G.shellCd = 25 * cdm(); G.shellFx = 1; pop('SHELL BLOCK', '#8ff', 1); tone(520, 260, .5, .18, 'triangle'); onShell(); return false; }  // the Shellback's shell still saves one
-  if (RUN.t < 15) return false; rushOver(type || 'crash'); return true; }
+  if (RUN.t < 15) { if (G.n) cut(0, 'hard'); return false; } rushOver(type || 'crash'); return true; }
 function rushBank(cause) { if (!RUN.on) return; RUN.on = 0; RUN.cause = cause; const m = Math.floor(RUSH.m), prev = PROG.rushBest || 0; PROG.rushBest = Math.max(prev, m); PROG.rushRuns = (PROG.rushRuns || 0) + 1; saveProg();
   const sd = Math.floor(m / 100); META.sd += sd; const rank = m > 0 ? hsAdd(5, hsEntry({ m, sc: G.score })) : 0; metaSave(); metaUI();
   const t = RUN.t; beacon('rush_end', t < 60 ? '<1m' : t < 180 ? '1-3' : t < 360 ? '3-6' : t < 600 ? '6-10' : '10+');
@@ -1043,7 +1047,8 @@ smu.oninput = ssf.oninput = sse.oninput = () => { save(); pvU(); }; sin.onchange
 function cut(k, why) { // fish k..n-1 scatter; lost keys swim back home
   if (k >= G.n) return; if (shellBlock()) return; if (D.run && MOD.cutHalf) k += (G.n - k) >> 1; onCut(); RE('cut', G.n - k); if (keyIn(0) >= k || keyIn(1) >= k || keyIn(2) >= k) pop('KEY LOST: it swam home', '#ffb0b0');
   loseKeys(k); const v = G.v, fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
-  const cf = D.rush ? .9 : .35, cx = D.rush ? RUSH.dir[0] : fx, cz = D.rush ? RUSH.dir[1] : fz;  // Riptide: shed fish ride the current forward
+  const cf = D.rush ? .9 : .35, ln = D.rush && ROAD && ROAD.ahead ? ROAD.ahead(G.x, G.z, 6) : null, ox = ln ? ln.x - G.x : 0, oz = ln ? ln.z - G.z : 0, ol = Math.hypot(ox, oz) || 1, so = D.rush ? 4 : 0;
+  const cx = D.rush ? RUSH.dir[0] + ox / ol * so / Math.max(v, 1) : fx, cz = D.rush ? RUSH.dir[1] + oz / ol * so / Math.max(v, 1) : fz;  // Riptide: shed fish ride the current forward, toward the open side
   for (let i = k; i < G.n; i++) { const o = i * 3; addLoose(TF[o], TF[o + 1], TF[o + 2], cx * v * cf + (Math.random() - .5) * 6, (Math.random() - .3) * 3, cz * v * cf + (Math.random() - .5) * 6, 0); }
   const lost = G.n - k; G.n = k; G.goldN = Math.min(G.goldN || 0, k); G.cuts++; G.cutEv++; G.cutCd = D.run && why === 'hard' ? 2 : .8; if (G.streak) setTimeout(() => pop('streak lost', '#ff9ce8'), 350); G.streak = 0; G.hurtT = .45;
   if (D.run) { if (G.t - RUN.cutSfx > 1.5) { RUN.cutSfx = G.t; SFX.cut(); }
@@ -1081,12 +1086,12 @@ function step(dt) {
   if (AUTO) { const r = autopilot(); tx = r[0]; ty = r[1]; G.aimY = G.yaw; G.aimP = pitchNow; }
   // idle assist: after 2 s with no input at all, curve gently toward the nearest free fish (or, with a long tail, the next ring) and away from the
   // edge, reusing the autopilot's targeting at low strength. G.idle is zeroed by any key, stick, drag or mouse aim, so input overrides it at once
-  else if (G.idle > 2 && !cur && !mouseDown && glId < 0 && joyId < 0 && (!D.free || D.run)) { const a = Math.min(1, (G.idle - 2) / 1.5) * .55, r = autopilot(12, D.run && !D.rush && G.t - (G.inT == null ? -1e9 : G.inT) > 45); tx += (r[0] - tx) * a; ty += (r[1] - ty) * a; G.assist = a; }  // a truly AFK Tide Run gathers fish but never cashes in: the sun sets
+  else if (G.idle > 2 && !cur && !mouseDown && glId < 0 && joyId < 0 && (!D.free || D.run)) { const a = Math.min(1, (G.idle - 2) / 1.5) * .55, r = autopilot(12, D.run && !D.rush && G.t - (G.inT == null ? -1e9 : G.inT) > 45), ah = D.rush ? Math.min(a, RUSH.idleH) : a, av = D.rush ? RUSH.idleV : a; tx += (r[0] - tx) * ah; ty += (r[1] - ty) * av; G.assist = a; }  // a truly AFK Tide Run gathers fish but never cashes in: the sun sets  // Riptide: the line's height strongly (bars), its side weakly: hands-off is not a strategy
   else G.assist = 0;
   { // hands-off only: with no steering input for a moment (no keys, stick, drag or mouse aim) and a level aim, lift gently over rising
     // terrain and rock ahead, so a swimmer left alone never presses into a wall. Any input fades it out quickly; it never fights the player.
     const nearMouth = GROT.some(g => Math.hypot(G.x - g.pts[0][0], G.z - g.pts[0][2]) < 35 || Math.hypot(G.x - g.pts[1][0], G.z - g.pts[1][2]) < 35) || CSYS.some(C => C.ents.some(e => Math.hypot(G.x - e[0], G.z - e[1]) < 35));
-    const handsOff = G.idle > 3 && G.aimT <= 0 && !mouseDown && glId < 0 && joyId < 0 && Math.abs(G.aimP || 0) < .12 && !nearMouth; let need = 0;  // never near a grotto mouth or a sinkhole
+    const handsOff = !D.rush && G.idle > 3 && G.aimT <= 0 && !mouseDown && glId < 0 && joyId < 0 && Math.abs(G.aimP || 0) < .12 && !nearMouth; let need = 0;  // never near a grotto mouth or a sinkhole
     if (handsOff && G.y > topY(G.x, G.z) - 2) { const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
       for (const d of [4, 8, 13]) { const x = G.x + fx * d, z = G.z + fz * d, c = Math.min(sdf(x, G.y, z), G.y - topY(x, z) - 1); need = Math.max(need, clamp((4.5 - c) / 3.5, 0, 1)); } }
     G.lift = (G.lift || 0) + (need - (G.lift || 0)) * (1 - Math.exp(-dt * (handsOff ? 3 : 7))); if (G.lift > .02) ty = Math.max(ty, G.lift); }
@@ -1102,6 +1107,7 @@ function step(dt) {
   G.climb += (ty - G.climb) * (1 - Math.exp(-dt * 8)); G.vy = G.climb * Math.max(7.5, G.v * .75);
   const px = G.x, py = G.y, pz = G.z;
   G.x += Math.sin(G.yaw) * G.v * dt; G.z += Math.cos(G.yaw) * G.v * dt; G.y += G.vy * dt;
+  if (D.rush && RUSH.pull > 0 && ROAD && ROAD.ahead) { RUSH.pull -= dt; const P2 = ROAD.ahead(G.x, G.z, 10); if (P2) { const k = Math.min(1, dt * 4); G.x += (P2.x - G.x) * k; G.z += (P2.z - G.z) * k; if (P2.y != null) G.y += (P2.y - G.y) * k; } }  // a hit eases you back onto the racing line
   if (D.rush) { const d = rushDir(), ry = Math.atan2(d[0], d[1]), rel = wrapA(G.yaw - ry), lim = 50 * Math.PI / 180;
     if (Math.abs(rel) > lim) { const k = Math.min(1, dt * 1.5); G.yaw -= (rel - Math.sign(rel) * lim) * k; G.aimY -= wrapA(G.aimY - G.yaw) * k; }
     const need = .6 * G.v - Math.cos(wrapA(G.yaw - ry)) * G.v; if (need > 0) { G.x += d[0] * need * dt; G.z += d[1] * need * dt; } }
@@ -1170,7 +1176,10 @@ function after(dt, px, py, pz) {
   { const sl = Math.hypot(G.x - px, G.y - py, G.z - pz); if (sl > 1.2) { const ns = Math.min(10, Math.ceil(sl / 1.2)); for (let q = 1; q < ns; q++) { const u = q / ns; hd = Math.min(hd, hardDist(px + (G.x - px) * u, py + (G.y - py) * u, pz + (G.z - pz) * u)); } } }  // swept: fast swimmers can't tunnel through gates
   if (hd < 2.2 && hd >= .7) { if (hd < G.graze) G.gzId = hdI; G.graze = Math.min(G.graze, hd); } else if (hd >= 2.2 && G.graze < 2.2) { if (G.grazeCd <= 0 && G.cutCd <= 0 && G.n < MAXT && G.v >= 10 && G.t - (GZ.has(G.gzId) ? GZ.get(G.gzId) : -99) > 10) { GZ.set(G.gzId, G.t); const t = G.n * 3; TF[t] = G.x; TF[t + 1] = G.y; TF[t + 2] = G.z; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.grazes++; SFX.join(G.n); pop('GRAZE +1', '#9ff', 1); tone(1400, 1800, .08, .06, 'sine'); G.grazeCd = 1; tutEvent('graze'); onGraze();
       if (D.run && RUN.on) { for (let q = 0; q < MOD.graze2 && G.n < MAXT; q++) { const t2 = G.n * 3; TF[t2] = G.x; TF[t2 + 1] = G.y; TF[t2 + 2] = G.z; TT[G.n] = 0; TJ[G.n] = G.t; G.n++; } RUN.light = Math.min(RUN.lightMax, RUN.light + LIGHT.graze); RE('graze'); } } G.graze = 99; }
-  if (G.stun <= 0 && hd < .7) { G.graze = 99; const lost = G.n; if (D.rush) { if (rushHit('crash')) return; } else if (lost) cut(0, 'hard'); else { G.streak = 0; } SFX.ram(); G.stun = .7; G.hurtT = .6; if (ST.free) { G.yaw += Math.PI * .5 * (Math.random() < .5 ? -1 : 1) * .5; G.x = px; G.y = py; G.z = pz; } else { G.wv = (G.wv > 0 ? -1 : 1) * 5; } }
+  // Riptide: pressing on into one obstacle is ONE hit. The same obstacle (HDI) can't hit again until the swimmer has been 2 m clear of it;
+  // meanwhile it is eased off toward the racing line (the forward carry would otherwise hold it on the panel, a hit every grace period)
+  const same = D.rush && hdI === RUSH.hitId && !RUSH.clear; if (D.rush) { if (hd >= 2) RUSH.clear = 1; else if (same && hd < .9) RUSH.pull = Math.max(RUSH.pull, .4); }
+  if (G.stun <= 0 && hd < .7 && !same) { G.graze = 99; const lost = G.n; if (D.rush) { RUSH.hitId = hdI; RUSH.clear = 0; if (rushHit('crash')) return; } else if (lost) cut(0, 'hard'); else { G.streak = 0; } SFX.ram(); G.stun = .7; G.hurtT = .6; if (ST.free) { G.yaw += Math.PI * .5 * (Math.random() < .5 ? -1 : 1) * .5; G.x = px; G.y = py; G.z = pz; } else { G.wv = (G.wv > 0 ? -1 : 1) * 5; } }
   // the tail swims along your trail
   const fx = Math.sin(G.yaw), fz = Math.cos(G.yaw);
   for (let i = 0; i < G.n; i++) { trailAt(1.8 + i * .85, TP); const o = i * 3, ph = G.wt * 3 + i * .7, r = .25 + .1 * Math.sin(i * 1.3);
@@ -1186,7 +1195,7 @@ function after(dt, px, py, pz) {
   const cr = 3.3 * (D.run ? MOD.catchR : 1);
   for (let i = 0; i < nW; i++) { if (WS[i] > 0) { WS[i] -= dt; if (WS[i] <= 0) { const o = i * 4; if (G.bonusOn || Math.hypot(WF[o] - G.x, WF[o + 2] - G.z) < 30) WS[i] = 1; } continue; }  // no respawns once every ring is used
     const o = i * 4, dx = WF[o] - G.x, dy = WF[o + 1] - G.y, dz = WF[o + 2] - G.z; if (Math.abs(dx) > cr + .1 || Math.abs(dz) > cr + .1) continue; if (D.run && HAZ && HAZ.hidesFish && HAZ.hidesFish(WF[o], WF[o + 1], WF[o + 2])) continue;
-    if (dx * dx + dz * dz + dy * dy * .5 < cr * cr && G.n < MAXT) { const t = G.n * 3; TF[t] = WF[o]; TF[t + 1] = WF[o + 1]; TF[t + 2] = WF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.biggest = Math.max(G.biggest, G.n); WS[i] = 32; if (WGF[i]) G.goldN = (G.goldN || 0) + 1; if (D.rush) { RUSH.fish++; RUSH.bonus++; } SFX.join(G.n); onFish(); RE('fish'); tutEvent('join'); } }
+    if (dx * dx + dz * dz + dy * dy * .5 < cr * cr && G.n < MAXT && !(D.rush && G.t - RUSH.lastCatch < RUSH.catchGap)) { if (D.rush) RUSH.lastCatch = G.t; const t = G.n * 3; TF[t] = WF[o]; TF[t + 1] = WF[o + 1]; TF[t + 2] = WF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; G.biggest = Math.max(G.biggest, G.n); WS[i] = 32; if (WGF[i]) G.goldN = (G.goldN || 0) + 1; if (D.rush) { RUSH.fish++; RUSH.bonus++; } SFX.join(G.n); onFish(); RE('fish'); tutEvent('join'); } }
   looseTick(dt);
   // rings: crossing the ring plane inside its radius cashes in
   for (let r = 0; r < RINGS.length; r++) { const R = RINGS[r]; if (R.gone || R.off) continue; const s0 = (px - R.x) * R.nx + (pz - R.z) * R.nz, s1 = (G.x - R.x) * R.nx + (G.z - R.z) * R.nz;
@@ -1203,7 +1212,7 @@ function looseTick(dt) { const lw = 2.5 * lwin(), cat = G.st === 'play';
   for (let i = nL - 1; i >= 0; i--) { const o = i * 8; LF[o + 6] += dt;
     if (LF[o + 7] === 0) { const dr = Math.exp(-dt * 1.6); if (D.rush) { const cv = .9 * G.v; LF[o + 3] = RUSH.dir[0] * cv + (LF[o + 3] - RUSH.dir[0] * cv) * dr; LF[o + 4] *= dr; LF[o + 5] = RUSH.dir[1] * cv + (LF[o + 5] - RUSH.dir[1] * cv) * dr; } else { LF[o + 3] *= dr; LF[o + 4] *= dr; LF[o + 5] *= dr; } LF[o] += LF[o + 3] * dt; LF[o + 1] += LF[o + 4] * dt; LF[o + 2] += LF[o + 5] * dt;
       if (LF[o + 6] > lw) { killLoose(i); continue; }
-      const dx = LF[o] - G.x, dy = LF[o + 1] - G.y, dz = LF[o + 2] - G.z; if (dx * dx + dy * dy + dz * dz < 2.8 * 2.8 && G.n < MAXT && cat) { const t = G.n * 3; TF[t] = LF[o]; TF[t + 1] = LF[o + 1]; TF[t + 2] = LF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; SFX.join(G.n); killLoose(i); } }
+      const dx = LF[o] - G.x, dy = LF[o + 1] - G.y, dz = LF[o + 2] - G.z; if (dx * dx + dy * dy + dz * dz < 2.8 * 2.8 && G.n < MAXT && cat && !(D.rush && LF[o + 6] < RUSH.looseLock)) { const t = G.n * 3; TF[t] = LF[o]; TF[t + 1] = LF[o + 1]; TF[t + 2] = LF[o + 2]; TT[G.n] = 0; TJ[G.n] = G.t, G.n++; SFX.join(G.n); killLoose(i); } }
     else { const dx = G.whx - LF[o], dy = G.why - LF[o + 1], dz = G.whz - LF[o + 2], l = Math.hypot(dx, dy, dz) + 1e-3, s = Math.min(30, 6 + LF[o + 6] * 10);
       LF[o + 3] += (dx / l * s - LF[o + 3]) * Math.min(1, dt * 2); LF[o + 4] += (dy / l * s - LF[o + 4]) * Math.min(1, dt * 2); LF[o + 5] += (dz / l * s - LF[o + 5]) * Math.min(1, dt * 2);
       LF[o] += LF[o + 3] * dt; LF[o + 1] += LF[o + 4] * dt; LF[o + 2] += LF[o + 5] * dt; if (l < 3 || LF[o + 6] > 9) killLoose(i); } }

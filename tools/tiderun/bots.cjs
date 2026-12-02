@@ -50,8 +50,9 @@ function buildPage(opt = {}) {
     ['function runOver(cause) { if (G.st !== \'play\') return;', 'function runOver(cause) { if (G.st !== \'play\') return; window.__onEv && window.__onEv(\'runOver\', cause);'],
     ['function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== \'play\') return;', 'function runGift() { if (!RUNMETA || !RUNMETA.offer || G.st !== \'play\') return; window.__onEv && window.__onEv(\'gift\');'],
     ['function startRun() {', 'function startRun() { window.__onEv && window.__onEv(\'startRun\');'],
+    ['function rushHit(type) { if (!D.rush || !RUN.on || G.st !== \'play\' || RUSH.grace > 0) return false;', 'function rushHit(type) { if (!D.rush || !RUN.on || G.st !== \'play\' || RUSH.grace > 0) return false; window.__onRush && window.__onRush(type, G.n);'],
     ['SFX.ram(); G.stun = .7;', 'window.__onRam && window.__onRam(hdI, lost); SFX.ram(); G.stun = .7;'],
-    ['// Tide Run module UI: runmeta.js\'s stylesheet', 'window.__M = { ROAD, HAZ, RUNMETA, CSYS, PRM, CAVES, JEL, TF, primDist, caveDist, spikeDist, nextTarget, nextRing, topY, hardDist, WF, WS, SCH, RINGS, CUR, ST, LIGHT, MNT, CELLS, RUN, get SHIPB() { return SHIPB; }, get RUSH() { return typeof RUSH !== "undefined" ? RUSH : null; }, get rushV() { return typeof rushV === "function" ? rushV : null; }, K, get nL() { return nL; }, get nW() { return nW; } };\n// Tide Run module UI: runmeta.js\'s stylesheet'],
+    ['// Tide Run module UI: runmeta.js\'s stylesheet', 'window.__M = { ROAD, HAZ, RUNMETA, CSYS, PRM, CAVES, JEL, TF, primDist, caveDist, spikeDist, nextTarget, nextRing, topY, hardDist, WF, WS, SCH, RINGS, CUR, ST, LIGHT, MNT, CELLS, RUN, get SHIPB() { return SHIPB; }, get RUSH() { return typeof RUSH !== "undefined" ? RUSH : null; }, get rushV() { return typeof rushV === "function" ? rushV : null; }, get rushOver() { return typeof rushOver === "function" ? rushOver : null; }, K, get nL() { return nL; }, get nW() { return nW; } };\n// Tide Run module UI: runmeta.js\'s stylesheet'],
   ];
   const miss = []; for (const [a, b] of P) { const n = html.split(a).length - 1; if (n !== 1) { if (opt.lenient) { miss.push(a); continue; } throw new Error(`patch anchor found ${n}× (want 1): ${a}`); } html = html.replace(a, () => b); }
   if (miss.length) console.log('note: hook anchors not found in this build (those events are not logged): ' + miss.map(a => JSON.stringify(a.slice(0, 40))).join(', '));
@@ -262,7 +263,7 @@ function pageLib(cfg) {
       try { H.botTick(1 / 30); window.__GAME.frame(1 / 30, cam); window.__GAME.uni(UF); observe(); } catch (e) { const s = String(e && e.stack || e).slice(0, 500); (H.ferr = H.ferr || []).push(s); if (H.R) H.R.err.push(s); if (H.ferr.length > 20) break; }
       const R = H.R; if (R && !R.done && D.G.st === 'play' && D.G.t > cfg.maxrun) { D.runOver('cap'); } }
     const g = D.G, R = H.R; return { st: g.st, runs: H.runs.length, done: H.runs.length >= cfg.runs && R && R.done, t: g.t, light: D.RUN.light, zone: D.RUN.zone, n: g.n, ferr: (H.ferr || []).length, label: B.label }; };
-  H.start = () => Dx().startDive(Dx().DIVES.findIndex(d => d.run));
+  H.start = () => Dx().startDive(Dx().DIVES.findIndex(d => d.run && !d.rush));
 }
 
 // ------------------------------------------------------------------ play one bot
@@ -290,7 +291,7 @@ async function playBot(br, T, bot, cave) {
 
 // ------------------------------------------------------------------ analysis
 const med = a => { const s = a.filter(v => v != null && !isNaN(v)).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const f1 = v => v == null ? '–' : (Math.round(v * 10) / 10).toString(), mmss = s => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+const f1 = v => v == null ? '–' : (Math.round(v * 10) / 10).toString(), mmss = s => { if (s == null) return '–'; s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 // the longest stretch of play with nothing happening: no cash-in, hazard event (tell, encounter, contact, survived), banner (pop), gift or hint
 function gaps(r) { const T = [0, r.len]; for (const c of r.cash) T.push(c.t); for (const h of r.haz) T.push(h.tell, h.enc, h.ok, ...h.contacts); for (const g of r.gifts) T.push(g.t);
   for (const h of r.hints) T.push(h.t); for (const t of r.popT || []) T.push(t); const S = T.filter(t => t != null && t >= 0 && t <= r.len).sort((a, b) => a - b);
